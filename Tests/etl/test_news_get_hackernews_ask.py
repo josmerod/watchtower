@@ -287,7 +287,7 @@ UNAVAILABLE = requests.HTTPError(f"503 Server Error: Service Unavailable for url
 
 def _error_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     """What the module wrote at ERROR level, one string per record."""
-    return [record.getMessage() for record in caplog.records if record.name == "HackerNewsAskETL" and record.levelname == "ERROR"]
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
 
 
 def test_the_stories_the_list_loses_are_counted_and_said_once_each_at_error_level(monkeypatch: pytest.MonkeyPatch, root: Path, no_waits: list[float], caplog: pytest.LogCaptureFixture) -> None:
@@ -323,7 +323,7 @@ def test_the_two_wrappers_name_the_type_of_the_error_and_never_its_message(monke
         etl.main()
 
     assert _error_lines(caplog) == ["Error fetching Ask HN posts: ConnectionError", "HackerNews Ask ETL failed: ConnectionError"]
-    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "HackerNewsAskETL")
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == etl.logger.name)
 
 
 def test_a_post_that_cannot_be_processed_is_counted_and_said_at_error_level(caplog: pytest.LogCaptureFixture) -> None:

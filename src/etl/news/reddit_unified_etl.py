@@ -23,7 +23,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
-logger = get_logger("RedditUnifiedETL")
+logger = get_logger("src.etl.news.reddit_unified_etl")
 STATE_FILE = os.path.join(get_project_root(), "data/reddit_unified/etl_state.json")
 # A run gives up on the remaining feeds after this many empty ones in a row.
 # When Reddit refuses an address every feed answers the same way (a 429, then

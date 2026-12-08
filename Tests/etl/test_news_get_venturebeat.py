@@ -157,13 +157,13 @@ def _saved(root: Path) -> list[dict]:
 def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: Path) -> None:
     """Every feed refuses the connection: nothing was read, so the run ends with an error. Each feed is asked once: a failure is logged and the run goes on, as before."""
     client = _serve(monkeypatch, **{url: requests.ConnectionError(MARK) for url in etl.RSS_FEEDS.values()})
-    caplog.set_level(logging.ERROR, logger="VentureBeatETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
     with pytest.raises(RuntimeError, match="VentureBeat ETL read nothing"):
         etl.main()
 
     assert client.asked == [etl.RSS_FEEDS[source] for source in FEEDS]
-    lines = [record.getMessage() for record in caplog.records if record.name == "VentureBeatETL"]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert lines == [f"Could not fetch or parse feed from {source}: ConnectionError" for source in FEEDS] + ["VentureBeat ETL failed: RuntimeError"]  # said for each feed and for the run, with the type of the error: its message quotes the address (T-397)
     assert not any(MARK in line for line in lines)
     _kept(previous)
@@ -200,7 +200,7 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeyp
     """Five feeds read, one down: a run that reads something is saved and ends well, as before."""
     dead = etl.RSS_FEEDS["venturebeat_security"]
     client = _serve(monkeypatch, **{dead: requests.ConnectionError("network down")})
-    caplog.set_level(logging.ERROR, logger="VentureBeatETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
     etl.main()
 
@@ -232,7 +232,7 @@ def test_a_refused_feed_is_asked_once_and_the_others_are_saved(root: Path, monke
     """
     gaming = etl.RSS_FEEDS["venturebeat_gaming"]
     client = _serve(monkeypatch, **{gaming: _Response(b"", status=403)})
-    caplog.set_level(logging.ERROR, logger="VentureBeatETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
     etl.main()
 
@@ -278,7 +278,7 @@ def test_an_entry_dated_on_a_tuesday_or_a_thursday_gets_the_published_of_its_wed
     """The test that sends a date to the ISO branch was ``"T" in published_raw``, true for ``Tue`` and ``Thu`` too: an RSS date of those two days failed there and stayed raw, with a warning per entry."""
     main = etl.RSS_FEEDS["venturebeat_main"]
     _serve(monkeypatch, **{main: _dated_feed(("tuesday", TUESDAY), ("wednesday", WEDNESDAY), ("thursday", THURSDAY), ("wednesday-3", "Wed, 03 Dec 2026 10:00:00 +0000"))})
-    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
 
@@ -358,7 +358,7 @@ def test_a_date_that_takes_the_iso_branch_and_cannot_be_read_there_stays_raw(roo
     """The only strings that reached the dead ``Z`` case were dates that could not be read anyway: they stay as the feed gave them, with a warning per entry."""
     malformed = "2026-12-02T10:00:00-0Z"  # the test of the ISO branch sees a "T" and an offset; fromisoformat does not read that offset
     _serve(monkeypatch, **{etl.RSS_FEEDS["venturebeat_main"]: _dated_feed(("malformed", malformed))})
-    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
 
@@ -375,13 +375,13 @@ def test_the_line_of_a_date_that_cannot_be_read_names_the_type_of_the_error_and_
 
     monkeypatch.setattr(etl, "published_date", unreadable)
     _serve(monkeypatch)
-    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
 
-    warnings = [record.getMessage() for record in caplog.records if record.name == "VentureBeatETL" and record.levelname == "WARNING"]
+    warnings = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "WARNING"]
     assert warnings == [f"Could not parse publication date 'Fri, 28 Aug 2026 06:15:13 -0400' for entry '{source} story' from {source}: ValueError. Using raw value." for source in FEEDS]
-    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "VentureBeatETL")
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == etl.logger.name)
 
 
 SHAPES = [  # (the pubDate on the wire, the "published" it gives)
@@ -409,7 +409,7 @@ def test_a_date_gives_its_stamp_with_its_zone(root: Path, monkeypatch: pytest.Mo
     A date that stays raw is the one ``strptime`` cannot read, and it is warned about.
     """
     _serve(monkeypatch, **{etl.RSS_FEEDS["venturebeat_main"]: _dated_feed(("dated", pubdate))})
-    caplog.set_level(logging.WARNING, logger="VentureBeatETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     etl.main()
 

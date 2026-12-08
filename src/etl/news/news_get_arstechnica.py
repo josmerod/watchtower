@@ -29,7 +29,7 @@ from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host,
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("ArsTechnicaETL")
+logger = get_logger("src.etl.news.news_get_arstechnica")
 
 FEED_URL = "https://feeds.arstechnica.com/arstechnica/index"
 NOTHING_READ_MESSAGE = "Ars Technica ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept"

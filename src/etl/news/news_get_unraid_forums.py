@@ -32,7 +32,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("UnraidForumsETL")
+logger = get_logger("src.etl.news.news_get_unraid_forums")
 
 # Primary: News & Announcements forum (forum id 7). Fallback: full aggregate.
 NEWS_FEED_URL = "https://forums.unraid.net/forum/7-announcements.xml/"

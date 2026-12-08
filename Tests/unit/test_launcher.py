@@ -315,14 +315,14 @@ def test_a_script_that_ends_well_is_never_restarted(fake_root: Path, recorder: R
 def test_a_missing_or_broken_orchestrator_starts_nothing_and_says_why(fake_root: Path, recorder: Recorder, caplog: pytest.LogCaptureFixture):
     """No orchestrator file, or a broken one: one error line, no start, no exception out of the cycle."""
     scheduler = launcher.ETLScheduler({})
-    with caplog.at_level(logging.ERROR, logger="ETLScheduler"):
+    with caplog.at_level(logging.ERROR, logger=launcher.logger.name):
         assert run_coroutine(scheduler.start_all_processes()) == {}
     assert recorder.starts == []
     assert any("run_all_etl_orchestrator" in record.getMessage() for record in caplog.records), caplog.text
 
     (fake_root / ORCHESTRATOR.name).write_text("ETL_SCRIPTS = [", encoding="utf-8")  # a syntax error
     caplog.clear()
-    with caplog.at_level(logging.ERROR, logger="ETLScheduler"):
+    with caplog.at_level(logging.ERROR, logger=launcher.logger.name):
         assert run_coroutine(scheduler.start_all_processes()) == {}
     assert recorder.starts == []
     assert "SyntaxError" in caplog.text
@@ -334,7 +334,7 @@ def test_a_script_that_is_gone_is_skipped_not_started(fake_root: Path, recorder:
     (fake_root / TEN_SCRIPTS[1]).unlink()
     scheduler = launcher.ETLScheduler({})
     scheduler.poll_interval = 0
-    with caplog.at_level(logging.WARNING, logger="ETLScheduler"):
+    with caplog.at_level(logging.WARNING, logger=launcher.logger.name):
         started = run_coroutine(scheduler.start_all_processes())
     assert recorder.started() == [TEN_SCRIPTS[0], TEN_SCRIPTS[2]]
     assert len(started["batch 1"]) == 2
@@ -509,6 +509,31 @@ def test_an_explicit_mode_wins_over_the_environment(monkeypatch: pytest.MonkeyPa
     with pytest.raises(SystemExit) as stopped:
         launcher.main()
     assert stopped.value.code == 2  # argparse says what the valid modes are
+
+
+def test_a_fatal_error_is_said_by_the_module_logger_never_by_the_root_one(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """The last line of the entry point says who speaks: ``src.launcher.main``.
+
+    It went through the root logger, which carries no name, until T-472.
+    """
+
+    class BrokenLauncher:
+        def __init__(self, mode):
+            pass
+
+        async def run(self):
+            raise RuntimeError("the loop broke")
+
+    monkeypatch.setattr(asyncio, "run", run_coroutine)
+    monkeypatch.setattr(launcher, "WatchtowerLauncher", BrokenLauncher)
+    monkeypatch.setattr(sys, "argv", ["main.py"])
+    monkeypatch.delenv("WATCHTOWER_MODE", raising=False)
+
+    with pytest.raises(SystemExit) as stopped:
+        launcher.main()
+    assert stopped.value.code == 1
+    fatal = [record for record in caplog.records if record.getMessage() == "Fatal error: the loop broke"]
+    assert [record.name for record in fatal] == ["src.launcher.main"]
 
 
 # ---------------------------------------------------------------------------

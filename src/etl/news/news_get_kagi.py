@@ -15,7 +15,7 @@ from src.utils.logging import get_logger
 from src.utils.text import html_to_text, plain_excerpt
 
 # Initialize logger for this module
-logger = get_logger("KagiRSSETL")
+logger = get_logger("src.etl.news.news_get_kagi")
 
 # Kagi RSS feed URLs by category
 KAGI_RSS_FEEDS: dict[str, str] = {

@@ -30,7 +30,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
-logger = get_logger("BensBitesETL")
+logger = get_logger("src.etl.news.news_get_bensbites")
 
 RSS_URL = "https://www.bensbites.com/feed"
 SOURCE_NAME = "Ben's Bites"

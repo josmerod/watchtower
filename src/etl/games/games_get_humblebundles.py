@@ -29,7 +29,7 @@ from src.utils.datetime_utils import utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("HumbleBundleETL")
+logger = get_logger("src.etl.games.games_get_humblebundles")
 
 # Constants
 DEBUG_DIR = "data/games/debug"

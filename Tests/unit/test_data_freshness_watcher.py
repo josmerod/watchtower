@@ -14,6 +14,9 @@ import requests
 from src.watchers import base_watcher
 from src.watchers.data_freshness_watcher import SOURCE_FILES, _date_epoch, assess_freshness
 
+# The checkout, where the scripts of the cycle are read: the project root of a test session is a folder of its own (T-461).
+CHECKOUT = Path(__file__).resolve().parents[2]
+
 # Fixed epoch so staleness math and alert messages are deterministic.
 NOW = 1_800_000_000.0
 
@@ -661,13 +664,12 @@ def test_the_giveaways_file_is_watched_by_the_age_of_the_file(tmp_path):
     classification of 2026-12-05 found it: only the Games tab reads it. Judged by the age of the file alone: a week without a live
     giveaway is normal, and the module rewrites its file on every run, empty or not."""
     import run_all_etl_orchestrator as orch
-    from src.utils.file_system import get_project_root
 
     (entry,) = [entry for entry in SOURCE_FILES if entry["path"] == "games/giveaways.json"]
     assert entry["key"] == "games_giveaways"
     assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168) and "content_date" not in entry
     script = "src/etl/games/games_get_deals.py"
-    assert script in orch.ETL_SCRIPTS and '"giveaways"' in (Path(get_project_root()) / script).read_text(encoding="utf-8")
+    assert script in orch.ETL_SCRIPTS and '"giveaways"' in (CHECKOUT / script).read_text(encoding="utf-8")
 
     def status() -> dict:
         return assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
@@ -1301,13 +1303,12 @@ def test_the_file_a_source_writes_is_watched_by_its_whole_path(key, path, script
     that writes it: two of them end in the same file name (``coursera_courses.json`` under ``coursera/`` and under
     ``classcentral/``), so a guard that matches by file name alone could not tell them apart."""
     import run_all_etl_orchestrator as orch
-    from src.utils.file_system import get_project_root
 
     assert [entry["key"] for entry in SOURCE_FILES if entry["path"] == path] == [key]  # watched once, under this key
     (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
     assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)  # each runs every cycle: a day missed, a week dead
     assert script in orch.ETL_SCRIPTS
-    assert f'"{Path(path).name}"' in (Path(get_project_root()) / script).read_text(encoding="utf-8")
+    assert f'"{Path(path).name}"' in (CHECKOUT / script).read_text(encoding="utf-8")
 
 
 def _status_of(entry: dict, tmp_path: Path) -> dict:
@@ -1404,12 +1405,10 @@ def test_the_two_coursera_entries_name_the_script_that_writes_each_file(key, fol
     Each entry names its script, and that script is the one that writes the entry's path. The guard of T-365 above cannot tell
     them apart: both scripts name the file.
     """
-    from src.utils.file_system import get_project_root
-
     (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == key]
     assert entry["path"] == f"{folder}/coursera_courses.json"
     assert script in entry["label"]
-    text = (Path(get_project_root()) / "src" / "etl" / "goldigging" / script).read_text(encoding="utf-8")
+    text = (CHECKOUT / "src" / "etl" / "goldigging" / script).read_text(encoding="utf-8")
     assert f'BASE_OUTPUT_DIR = "data/{folder}"' in text and "coursera_courses.json" in text  # that script writes this path, and its sibling does not
 
     (sibling,) = [other for other in SOURCE_FILES if other["path"].endswith("/coursera_courses.json") and other is not entry]

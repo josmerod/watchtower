@@ -25,7 +25,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 # Add the project root to the path for imports
 from src.utils.logging import get_logger
 
-logger = get_logger("ItchIo_Trending_ETL")
+logger = get_logger("src.etl.games.games_get_itchio_trending")
 ITC_URL = "https://itch.io/games/top-sellers"
 MAX_GAMES = 20  # the top sellers to record
 

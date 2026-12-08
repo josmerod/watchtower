@@ -10,11 +10,11 @@ from dash import ALL, Input, Output, State, callback_context, dcc, html
 from dash.exceptions import PreventUpdate
 
 from src.alerts import rules_store
+from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_text
 from src.services.watcher_events import WatcherEventsSummary, build_daily_summary
 from src.utils.datetime_utils import read_stamp, utc_now, utc_stamp
 from src.utils.logging import get_logger
-from src.web.dashboard.utils import MONTHS_ES
 from src.web.dashboard.visibility import is_public_request
 
 logger = get_logger(__name__)

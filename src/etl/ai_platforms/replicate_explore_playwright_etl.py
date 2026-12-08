@@ -18,7 +18,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("ReplicateExploreETL")
+logger = get_logger("src.etl.ai_platforms.replicate_explore_playwright_etl")
 
 
 EXPLORE_URL = "https://replicate.com/explore"

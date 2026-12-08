@@ -105,13 +105,13 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(
         raise requests.ConnectionError(MARK)
 
     monkeypatch.setattr(etl.requests, "get", get)
-    caplog.set_level(logging.ERROR, logger="LobstersETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
     with pytest.raises(error):
         etl.main()
 
     assert attempts == [etl.FEED_URL] * 4  # 1 + 3 retries: with_retry retries what reaches it
-    lines = [record.getMessage() for record in caplog.records if record.name == "LobstersETL"]  # the lines of the retry policy are src/utils/retry.py's
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]  # the lines of the retry policy are src/utils/retry.py's
     assert lines == [f"Failed to fetch Lobsters RSS: {error.__name__}"] * 4  # said on every attempt, as before: the type of the error alone (T-397)
     assert MARK not in "\n".join(lines)
     _kept(previous)
@@ -119,7 +119,7 @@ def test_a_failed_request_fails_the_run_and_keeps_the_previous_file(
 
 def test_a_feed_without_entries_fails_the_run_and_keeps_the_previous_file(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: Path) -> None:
     monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(NO_ENTRIES))
-    caplog.set_level(logging.ERROR, logger="LobstersETL")
+    caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
     with pytest.raises(RuntimeError, match="Lobsters ETL read nothing"):
         etl.main()
@@ -167,7 +167,7 @@ def _parser_that_stops_with(monkeypatch: pytest.MonkeyPatch, lost: Exception) ->
 
 def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     """What the module's logger wrote."""
-    return [record.getMessage() for record in caplog.records if record.name == "LobstersETL"]
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
 
 
 def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_and_the_class_of_an_error_whose_message_quotes_the_address(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -175,7 +175,7 @@ def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_and_the_class_of_a
     its class, and its message only when it quotes no address. The entry is returned, as before."""
     _parser_that_stops_with(monkeypatch, ValueError(f"could not parse {MADE_UP}"))
     monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(ONE_ENTRY))
-    caplog.set_level(logging.WARNING, logger="LobstersETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert [entry["title"] for entry in etl.fetch_lobsters()] == [TITLE]  # the entry is returned, as before
 
@@ -186,7 +186,7 @@ def test_the_line_of_a_feed_that_did_not_parse_names_the_feed_and_the_class_of_a
 def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_of_it(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """The error of the parser itself quotes no address: its class and where it stopped are said."""
     monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(TRUNCATED))
-    caplog.set_level(logging.WARNING, logger="LobstersETL")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert etl.fetch_lobsters() == []  # no entry in it, as before
 

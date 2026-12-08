@@ -15,6 +15,7 @@ import requests
 import urllib3
 from tenacity import RetryCallState
 
+import src.etl.base as etl_base
 from src.config.settings import get_settings
 from src.data_quality.deduplication import DeduplicationEngine
 from src.etl.base import BaseETL, ETLCheckpoint, ETLError
@@ -1170,7 +1171,7 @@ def test_the_notice_of_a_retry_of_a_request_names_the_etl_and_never_the_address(
     get = MagicMock(side_effect=[_answered(503), _answered(503), _answered(200)])
     monkeypatch.setattr(requests.Session, "get", get)
 
-    with caplog.at_level(logging.WARNING, logger="ETL.retry"):
+    with caplog.at_level(logging.WARNING, logger=etl_base._retry_logger.name):
         etl.fetch_url(ADDRESS)
 
     assert get.call_count == 3

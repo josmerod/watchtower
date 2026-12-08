@@ -62,7 +62,7 @@ class NVDEtl(BaseETL):
             description="Tracks real-time cybersecurity threats and CVEs",
             **kwargs,
         )
-        self.logger = get_logger("ETL.NVD")
+        self.logger = get_logger("src.etl.intelligence.nvd_cve_etl")
         # NVD 2.0: the most recent published CVEs, by publication date
         self.endpoints = {"cves": cves_endpoint(datetime.now(UTC))}
         self.proxy_manager = ProxyManager()

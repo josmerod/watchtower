@@ -50,7 +50,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("SecurityFeedsETL")
+logger = get_logger("src.etl.security.security_feeds_etl")
 
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 # BleepingComputer evaluated and skipped: Cloudflare challenge (403) against

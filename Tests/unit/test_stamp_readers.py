@@ -14,8 +14,9 @@ by construction. It passes when it reads through ``read_stamp()`` (such a line h
 entry with its reason: ``ALLOWED`` in ``stamp_readers_allowed``. An entry that matches no reader call any more fails too: it
 is removed. What the three words of a reason are is in the docstring of ``Tests/unit/stamp_readers_support.py``.
 
-The reader lines of the ETL packages are entered ``UNREAD`` on ``cded6c22`` and stay for a later wave: ``UNREAD_CEILING`` is
-their number, and a wave that reads a package lowers it.
+The reader lines of the ETL packages were entered ``UNREAD`` on ``cded6c22`` and read one by one (T-460): none is left, and
+``UNREAD_CEILING`` is 0. The word stays: a test below holds the entries of the packages under the ceiling, so that a new reader
+line is read, never entered.
 
 The reader itself is tested on snippets below, so that a call it stops seeing is noticed.
 
@@ -24,6 +25,7 @@ the whole file takes a few seconds.
 """
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -85,6 +87,23 @@ def test_no_entry_holds_an_address_a_key_or_a_host() -> None:
 
 def calls(findings: list[guard.Finding]) -> list[tuple[str, int]]:
     return [(finding.reader, finding.line) for finding in findings]
+
+
+def test_a_finding_quotes_the_text_that_was_parsed(tmp_path: Path) -> None:
+    """A module that changes under the guard keeps the line and the words of the text that was parsed (T-484).
+
+    A commit in another shell takes the unstaged changes out of the worktree while its hooks run and puts them back: until
+    T-484 the tree was kept and the file read again for every finding, and a module read in between gave the line number of
+    one text with the words of another.
+    """
+    module = tmp_path / "src" / "etl" / "sample.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("moment = datetime.fromisoformat(text)\n", encoding="utf-8")
+    source = guard.Source(tmp_path)
+    module.write_text("\n\nmoment = read_stamp(text)\nother = datetime.fromisoformat(text)\n", encoding="utf-8")
+    found = source.findings("etl/sample.py")
+    assert calls(found) == [("fromisoformat", 1)]
+    assert found[0].text == "moment = datetime.fromisoformat(text)"
 
 
 # (the case, the snippet, the entries the test gives: (the reader, the text of the line), what is left: the reader and the line)

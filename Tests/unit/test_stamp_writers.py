@@ -31,6 +31,8 @@ A line that stays needs an entry with its reason: ``ALLOWED`` in ``stamp_writers
 The reader itself is tested on snippets below, one case per rule, so that a rule that stops seeing is noticed.
 """
 
+from pathlib import Path
+
 import pytest
 
 from Tests.unit import stamp_writers_support as guard
@@ -80,6 +82,23 @@ def test_the_guard_walks_every_module_outside_news() -> None:
     assert not any(module.startswith("etl/news/") for module in MODULES)
     assert "utils/datetime_utils.py" not in MODULES
     assert len(MODULES) > 200
+
+
+def test_a_finding_quotes_the_text_that_was_parsed(tmp_path: Path) -> None:
+    """A module that changes under the guard keeps the line and the words of the text that was parsed (T-484).
+
+    A commit in another shell takes the unstaged changes out of the worktree while its hooks run and puts them back: until
+    T-484 the tree was kept and the file read again for every finding, and a module read in between gave the line number of
+    one text with the words of another.
+    """
+    module = tmp_path / "src" / "etl" / "sample.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("x = datetime.now()\n", encoding="utf-8")
+    source = guard.Source(tmp_path)
+    module.write_text("\n\n\nx = utc_now()\n", encoding="utf-8")
+    found = source.findings("etl/sample.py")
+    assert lines(found) == [("LOCAL", 1)]
+    assert found[0].text == "x = datetime.now()"
 
 
 def lines(findings: list[guard.Finding]) -> list[tuple[str, int]]:

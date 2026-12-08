@@ -29,6 +29,7 @@ from typing import Any
 import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, html
 
+from src.constants.months import MONTHS_ES
 from src.etl.security.stack_cves import total_stack_matches
 from src.exceptions.base import error_frames, error_text
 from src.utils.file_system import get_project_root
@@ -36,7 +37,6 @@ from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import render_items_table
-from src.web.dashboard.utils import MONTHS_ES
 
 logger = get_logger(__name__)
 

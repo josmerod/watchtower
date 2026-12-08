@@ -184,7 +184,7 @@ def test_one_failed_feed_costs_only_that_feed(monkeypatch: pytest.MonkeyPatch, r
 
     assert calls == list(etl.FEEDS.values())
     assert [entry["source"] for entry in _saved(root)] == [f"valencia_{source}" for source in others]  # the other feed is saved, as before
-    lines = [record.getMessage() for record in caplog.records if record.name == "ValenciaLocalETL"]
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert f"Failed to fetch {failed}: ConnectionError" in lines  # the failed feed is logged, as before: the type of the error, never its message (T-397)
     assert not any(MARK in line for line in lines)
 
@@ -196,9 +196,9 @@ def test_a_run_that_reads_nothing_logs_the_error_before_it_ends(monkeypatch: pyt
         etl.main()
 
     # The scheduler learns it from the exit code; the common log learns that the run failed from this line, as from the other feeds of the folder
-    errors = [record.getMessage() for record in caplog.records if record.name == "ValenciaLocalETL" and record.levelname == "ERROR"]
+    errors = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == "ERROR"]
     assert errors == [f"Failed to fetch {source}: ConnectionError" for source in etl.FEEDS] + ["Valencia Local ETL failed: RuntimeError"]  # the type of the error: its message quotes the address (T-397)
-    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == "ValenciaLocalETL")
+    assert not any(MARK in record.getMessage() for record in caplog.records if record.name == etl.logger.name)
 
 
 def test_a_feed_with_one_entry_in_every_feed_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

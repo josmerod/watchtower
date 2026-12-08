@@ -75,8 +75,8 @@ from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger, get_performance_logger
 
 # The logger of the tenacity retry callbacks, which run before any instance exists. It comes from get_logger like
-# every other logger of this file, and with the same name as before (T-096).
-_retry_logger = get_logger("ETL.retry")
+# every other logger of this file, and with the path of this module for name (T-472).
+_retry_logger = get_logger(__name__)
 
 # Type variables for generic ETL
 InputType = TypeVar("InputType")

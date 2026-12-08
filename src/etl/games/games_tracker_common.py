@@ -31,7 +31,7 @@ from src.models.price_tracker import KeyShopDeal
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger("Games_Trackers_ETL")
+logger = get_logger(__name__)
 
 # The sites answer 403 to the default client of the library; this one names the app, as games_get_deals.py does
 HEADERS = {

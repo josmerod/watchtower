@@ -37,7 +37,7 @@ from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 from src.utils.text import html_to_text, plain_excerpt
 
-logger = get_logger("XteinkFirmwareETL")
+logger = get_logger("src.etl.news.xteink_firmware_etl")
 
 OUTPUT_SUBDIR = "data/xteink"
 MAX_RELEASES_PER_FIRMWARE = 10  # what a GitHub release feed holds at most

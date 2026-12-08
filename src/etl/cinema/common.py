@@ -20,6 +20,7 @@ import requests
 from bs4 import Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.constants.months import MONTH_NUMBER_ES
 from src.exceptions.base import error_text
 from src.utils.logging import get_logger
 
@@ -30,8 +31,8 @@ _MADRID = ZoneInfo("Europe/Madrid")
 TIMEOUT_SECONDS = 30
 POLITE_DELAY_SECONDS = 1.0
 
-# Spanish, with the Valencian forms some public sites use ("març", "set", "des").
-SPANISH_MONTHS = {"ene": 1, "gen": 1, "feb": 2, "mar": 3, "marc": 3, "abr": 4, "mai": 5, "may": 5, "jun": 6, "jul": 7, "ago": 8, "set": 9, "sep": 9, "oct": 10, "nov": 11, "des": 12, "dic": 12}
+# The months by the name a listing prints: the twelve of the page (``MONTH_NUMBER_ES``, T-488), with the Valencian forms some public sites use ("març", "set", "des").
+SPANISH_MONTHS = {**MONTH_NUMBER_ES, "gen": 1, "marc": 3, "mai": 5, "set": 9, "des": 12}
 SPANISH_WEEKDAYS = {"lun": 0, "lunes": 0, "mar": 1, "martes": 1, "mie": 2, "miercoles": 2, "jue": 3, "jueves": 3, "vie": 4, "viernes": 4, "sab": 5, "sabado": 5, "dom": 6, "domingo": 6}
 
 # A format word in a listing title: "(IMAX)", "(4DX 3D)", "(Infinity Vision) (ScreenX)".

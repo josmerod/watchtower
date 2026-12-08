@@ -43,11 +43,12 @@ from zoneinfo import ZoneInfo
 import dash_bootstrap_components as dbc
 from dash import Dash, Input, Output, callback_context, dcc, html
 
+from src.constants.months import MONTHS_ES, MONTHS_FULL_ES
 from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository, RepositoryError
 from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
-from src.web.dashboard.utils import DROPDOWN_LABELS, MONTHS_ES, MONTHS_FULL_ES, get_data_path
+from src.web.dashboard.utils import DROPDOWN_LABELS, get_data_path
 
 logger = get_logger(__name__)
 

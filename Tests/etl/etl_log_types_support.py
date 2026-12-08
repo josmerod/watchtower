@@ -614,7 +614,7 @@ class Said(NamedTuple):
 
 def loud(caplog, logger: str | None = None) -> list[Said]:
     """The records at WARNING, ERROR or CRITICAL that the test captured, from the logger ``logger`` alone when it is named.
-    The shared retry policy warns through ``watchtower.retry`` before every new attempt, so a test that drives a retried
+    The shared retry policy warns through ``src.utils.retry`` before every new attempt, so a test that drives a retried
     request names the logger of the module."""
     return [Said(record.levelname, record.getMessage(), record.exc_info is not None) for record in caplog.records if record.levelno >= logging.WARNING and (logger is None or record.name == logger)]
 

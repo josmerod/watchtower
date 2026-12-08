@@ -57,7 +57,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.retry import with_retry
 
-logger = get_logger("OsvStackAdvisoriesETL")
+logger = get_logger("src.etl.security.osv_stack_advisories_etl")
 
 OSV_QUERY_URL = "https://api.osv.dev/v1/query"
 REQUEST_TIMEOUT = 30

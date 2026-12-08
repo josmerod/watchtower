@@ -26,7 +26,7 @@ import requests
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger("PriceWatch_ETL")
+logger = get_logger(__name__)
 
 DATA_DIR_NAME = "price_watch"
 PRODUCTS_FILE_NAME = "products.json"  # the user's list: read, never written

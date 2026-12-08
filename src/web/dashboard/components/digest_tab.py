@@ -21,6 +21,7 @@ from dash import ALL, Dash, Input, Output, html
 from dash.development.base_component import Component
 from dash.exceptions import PreventUpdate
 
+from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_text
 from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.file_system import get_project_root
@@ -29,7 +30,7 @@ from src.web.dashboard.components import valencia_events_new_tab as valencia_tab
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
-from src.web.dashboard.utils import MONTHS_ES, only_inserted
+from src.web.dashboard.utils import only_inserted
 
 logger = get_logger(__name__)
 

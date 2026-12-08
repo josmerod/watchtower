@@ -14,7 +14,7 @@ from src.utils.file_system import ensure_directories, get_project_root, write_js
 from src.utils.logging import get_logger
 from src.utils.text import html_to_text
 
-logger = get_logger("PodcastsETL")
+logger = get_logger("src.etl.news.news_get_podcasts")
 
 # Define podcast RSS feeds: mapping a name to its URL
 PODCAST_FEEDS: dict[str, str] = {

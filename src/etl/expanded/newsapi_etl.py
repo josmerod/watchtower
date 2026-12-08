@@ -340,7 +340,7 @@ class NewsApiETL(BaseETL[dict[str, Any], NewsApiArticleModel]):
 
 def main():
     """Main entry point for NewsAPI ETL."""
-    logger = get_logger("NewsApiETL")
+    logger = get_logger("src.etl.expanded.newsapi_etl")
     logger.info("Starting NewsAPI Expanded ETL")
 
     try:

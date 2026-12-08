@@ -48,10 +48,11 @@ def _isolated_root(tmp_path, monkeypatch):
 
 
 def _frozen(monkeypatch, clock) -> None:
-    """Both modules read one instant through their clock and through ``utc_now()``, whatever the clock of the machine."""
+    """Both modules read one instant through ``utc_now()``, and Viajeros also through its ``datetime``, whatever the clock of the
+    machine. Gumroad has no ``datetime`` since its two hand lines went: its model reads the stamps of its file (T-460)."""
     for module in (gumroad, viajeros):
-        monkeypatch.setattr(module, "datetime", clock(FROZEN))
         monkeypatch.setattr(module, "utc_now", lambda: FROZEN.replace(tzinfo=None))
+    monkeypatch.setattr(viajeros, "datetime", clock(FROZEN))
 
 
 # --- Gumroad -------------------------------------------------------------------------------------
@@ -114,8 +115,8 @@ def test_gumroad_writes_every_stamp_of_its_file_with_its_zone_whatever_the_clock
 
 @pytest.mark.parametrize("written", KINDS, ids=KIND_IDS)
 def test_gumroad_reads_a_product_of_the_previous_file_the_same_way_whatever_way_its_stamps_are_written(monkeypatch, written) -> None:
-    """The two lines that hand a stamp of the file to the model (``_load_existing_data``) give one instant for the three
-    kinds of stamp, on the naive clock of the models."""
+    """``_load_existing_data()`` hands the product of the previous file to its model, whose ``Stamp`` is the reader of its two
+    stamps: one instant for the three kinds of stamp, on the naive clock of the models."""
     _frozen(monkeypatch, madrid_clock)
     etl = gumroad.GumroadScraperETL(first_run=False, max_items=1)
     _gumroad_file(etl, ("one", written))

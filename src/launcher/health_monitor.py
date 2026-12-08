@@ -33,6 +33,8 @@ from src.utils.logging import get_logger
 if TYPE_CHECKING:
     from src.launcher.main import ETLScheduler
 
+logger = get_logger(__name__)
+
 
 @dataclass
 class HealthMetrics:
@@ -92,7 +94,7 @@ class HealthMonitor:
 
     def __init__(self, config: dict):
         self.config = config
-        self.logger = get_logger("HealthMonitor")
+        self.logger = logger
         self.metrics_history: list[HealthMetrics] = []
         self.recovery_actions: list[RecoveryAction] = []
         self.last_recovery_actions: dict[str, datetime] = {}

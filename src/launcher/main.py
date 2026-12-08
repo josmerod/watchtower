@@ -48,6 +48,10 @@ from src.launcher import project_root
 from src.launcher.health_monitor import HealthMonitor
 from src.utils.logging import get_logger
 
+# One logger for the scheduler and the launcher (T-472). The literal path, not ``__name__``: the launcher is
+# imported by ``cli.py`` and run by its own path, where ``__name__`` is ``__main__``.
+logger = get_logger("src.launcher.main")
+
 ORCHESTRATOR = "run_all_etl_orchestrator"  # the root script that holds ETL_SCRIPTS
 # The cadence of the container: deployment/etl_scheduler.py defaults to 7200 s
 # and run_all_etl.sh passes --workers 5 (T-327: with four, the YouTube groups took the whole pool on the day the
@@ -143,7 +147,7 @@ class ETLScheduler:
         self.running = False
         self.poll_interval = 5  # seconds between two looks at a batch
         self.script_timeout = 1800  # as the orchestrator: a script still running is stopped
-        self.logger = get_logger("ETLScheduler")
+        self.logger = logger
 
     def plan(self, scripts: list[str] | None = None) -> list[list[str]]:
         """The batches of the next cycle: every script, in the orchestrator's order, ``max_workers`` per batch."""
@@ -294,7 +298,7 @@ class WatchtowerLauncher:
             "dashboard": mode.runs_dashboard,  # tells the health monitor whether there is a dashboard to check
         }
         self.log_file = project_root() / "logs" / "launcher.log"
-        self.logger = get_logger("WatchtowerLauncher")
+        self.logger = logger
 
     def setup_logging(self) -> None:
         """Log to the console and to ``logs/launcher.log`` under the repository root.
@@ -428,7 +432,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     except Exception as error:
-        logging.error("Fatal error: %s", error)
+        logger.error("Fatal error: %s", error)
         sys.exit(1)
 
 

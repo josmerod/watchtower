@@ -4,6 +4,8 @@ from src.models.ai_research_model import AIResearchPaper, ImplementationComplexi
 from src.models.user_profile_model import SkillLevel, UserProfile
 from src.utils.logging import get_logger
 
+logger = get_logger(__name__)
+
 
 class ContentBasedRecommendationEngine:
     """Content-based recommendation engine for AI research papers."""
@@ -27,7 +29,7 @@ class ContentBasedRecommendationEngine:
 
     def __init__(self):
         """Initialize the recommendation engine."""
-        self.logger = get_logger("RecommendationEngine")
+        self.logger = logger
 
     def recommend_papers(
         self,
@@ -223,10 +225,6 @@ class ContentBasedRecommendationEngine:
 
 class LearningPathOptimizer:
     """Learning path optimizer (placeholder for future implementation)."""
-
-    def __init__(self):
-        """Initialize the learning path optimizer."""
-        self.logger = get_logger("LearningPathOptimizer")
 
     def suggest_next_steps(self, user_profile: UserProfile, completed_papers: list[AIResearchPaper]) -> list[str]:
         """Suggest next steps based on completed papers.

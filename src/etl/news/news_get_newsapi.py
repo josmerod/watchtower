@@ -13,11 +13,9 @@ from src.config.settings import get_settings
 from src.models.news import ContentLanguage, NewsArticleModel
 from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
-
-# Add project root to Python path
 from src.utils.logging import get_logger
 
-logger = get_logger("NewsApiETL")
+logger = get_logger("src.etl.news.news_get_newsapi")
 
 
 def create_session():

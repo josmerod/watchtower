@@ -28,8 +28,8 @@ A reason begins with one of three words and a colon:
   stamp of ours; the sentence says what it reads and why a stamp of ours cannot reach it, or what happens when one does.
 - ``OURS:`` a stamp of ours read by hand, right as it is; the sentence says why it needs no conversion.
 - ``UNREAD:`` it existed on ``cded6c22`` and nobody has read it yet. Nothing else. The word is for the lines of the ETL packages
-  alone: a new entry is never ``UNREAD``. ``UNREAD_CEILING`` is their number, and a wave that reads a package lowers it; the row
-  closes at zero.
+  alone: a new entry is never ``UNREAD``. ``UNREAD_CEILING`` is their number; it is 0 since T-460 read them all, and the test
+  holds the entries under it.
 
 ``Tests/unit/test_stamp_readers.py`` walks the tree with :class:`Source`; :func:`read` reads a snippet, for the tests of this reader.
 """
@@ -53,9 +53,9 @@ ZONE_KEYWORDS = ("tz", "timezone")
 ONE_WAY = "read_stamp"
 WORDS = ("SOURCE", "OURS", "UNREAD")
 UNREAD_WHY = "UNREAD: it existed on cded6c22 and nobody has read it yet."
-# The number of UNREAD entries: the reader lines of the ETL packages on the day the guard was born. A wave that reads a package
-# converts its lines and lowers the ceiling in the same change.
-UNREAD_CEILING = 9
+# The number of UNREAD entries: the reader lines of the ETL packages on the day the guard was born, then lowered by each wave that
+# read a package, down to 0 (T-460).
+UNREAD_CEILING = 0
 
 
 class Finding(NamedTuple):
@@ -123,14 +123,20 @@ def read(text: str, allowed: Iterable[tuple[str, str]] = ()) -> list[Finding]:
 
 
 class Source:
-    """Every module walked, parsed once."""
+    """Every module walked, read once and parsed once.
+
+    The text stays next to its tree, and a finding quotes it: a commit in another shell takes the unstaged changes out of
+    the worktree while its hooks run and puts them back, and a module read in between gave the line of one text with the
+    words of another (T-484).
+    """
 
     def __init__(self, root: Path = CHECKOUT):
         self.root = root
         self.modules = walked(root)
-        self.trees = {path: ast.parse(path.read_text(encoding="utf-8")) for path in self.modules}
+        self.texts = {path: path.read_text(encoding="utf-8") for path in self.modules}
+        self.trees = {path: ast.parse(text) for path, text in self.texts.items()}
 
     def findings(self, relative: str) -> list[Finding]:
         """The reader calls of a module, by line and by reader."""
         path = self.root / "src" / relative
-        return reader_calls(self.trees[path], path.read_text(encoding="utf-8").split("\n"))
+        return reader_calls(self.trees[path], self.texts[path].split("\n"))
