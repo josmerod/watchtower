@@ -41,7 +41,8 @@ KEPT = [("metrics_tab", "_MONTHS", "MONTHS_ES"), ("valencia_events_new_tab", "_M
 # (the ETL, the name it keeps for the inverse of the table, the forms it adds: the ones its sources print in Valencian or in English)
 INVERSE = [
     ("src.etl.cinema.common", "SPANISH_MONTHS", {"gen": 1, "marc": 3, "mai": 5, "set": 9, "des": 12}),
-    ("src.etl.news.valencia_events.dates", "_MONTH_PREFIXES", {"jan": 1, "gen": 1, "apr": 4, "mai": 5, "aug": 8, "set": 9, "dec": 12}),
+    # The events of València read "des" since T-498: December in Valencian, as Cinema does; the word "desde" is no month there.
+    ("src.etl.news.valencia_events.dates", "_MONTH_PREFIXES", {"jan": 1, "gen": 1, "apr": 4, "mai": 5, "aug": 8, "set": 9, "dec": 12, "des": 12}),
 ]
 # A module that holds the months in English, with why. An entry whose module holds no such literal any more fails too: it is removed.
 ALLOWED = {"etl/news/news_get_futuretools.py": "the months in English, for a feed that writes them so: jan, apr, aug and dec are among its names"}

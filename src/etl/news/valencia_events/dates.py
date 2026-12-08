@@ -33,8 +33,11 @@ _ES_DATE_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 _CLOCK_RE = re.compile(r"\b(\d{1,2}):(\d{2})\b")
 
 # A month is read by its first three letters, in Spanish, Valencian and English: the twelve of the page
-# (``MONTH_NUMBER_ES``, T-488), with the forms of the other two languages.
-_MONTH_PREFIXES = {**MONTH_NUMBER_ES, "jan": 1, "gen": 1, "apr": 4, "mai": 5, "aug": 8, "set": 9, "dec": 12}
+# (``MONTH_NUMBER_ES``, T-488), with the forms of the other two languages. December in Valencian is among them since
+# T-498: it was left out because "des" begins "desde" too, and that word is no month (``_NOT_A_MONTH``).
+_MONTH_PREFIXES = {**MONTH_NUMBER_ES, "jan": 1, "gen": 1, "apr": 4, "mai": 5, "aug": 8, "set": 9, "dec": 12, "des": 12}
+# Words that begin like a month and are none.
+_NOT_A_MONTH = frozenset({"desde"})
 
 # "28 de noviembre de 2026", "29 nov 2026", "01 dic. 2026", "5 d'abril", "27 Nov".
 # The letters must spell a real month: "10 años" or "Ciclo 12 mar" are not dates.
@@ -334,9 +337,13 @@ class DateToken:
 
 
 def month_number(token: str | None) -> int | None:
-    """Month number for a Spanish, Valencian or English month name or abbreviation; None for any other word."""
-    prefix = (token or "").strip().lower()[:3]
-    return _MONTH_PREFIXES.get(prefix) if prefix.isalpha() else None
+    """Month number for a Spanish, Valencian or English month name or abbreviation; None for any other word.
+
+    A month is read by its first three letters, whatever comes after them; a word of ``_NOT_A_MONTH`` is no month.
+    """
+    word = (token or "").strip().lower()
+    prefix = word[:3]
+    return _MONTH_PREFIXES.get(prefix) if prefix.isalpha() and word not in _NOT_A_MONTH else None
 
 
 def weekday_number(token: str | None) -> int | None:

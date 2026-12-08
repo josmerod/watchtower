@@ -126,6 +126,13 @@ def test_an_end_before_the_start_is_dropped():
         ("5/6/7 febrero 2027", "2027-02-05", "2027-02-07"),
         ("27 i 28 novembre 2026 - Comiat de la producció", "2026-11-27", "2026-11-28"),
         ("29 noviembre 2026 - Hipersuerte en una de nuestras Ram Sessions", "2026-11-29", ""),
+        ("20 desembre 2026", "2026-12-20", ""),  # December in Valencian (T-498)
+        ("Del 27 de novembre al 20 de desembre de 2026", "2026-11-27", "2026-12-20"),
+        ("20 de desembre de 2026", "2026-12-20", ""),  # the line of La Rambleta, which answered in Valencian on 2026-11-28
+        ("27 i 28 desembre 2026", "2026-12-27", "2026-12-28"),
+        ("Del 21 d'octubre al 16 de desembre de 2026", "2026-10-21", "2026-12-16"),
+        ("Des del 5 de desembre de 2026", "2026-12-05", ""),  # the "Des" of "des del" follows no day
+        ("Sala 3 desde 2026", None, None),  # "desde" shares the first three letters of "desembre" and is no month
         ("de 10 a 12 años", None, None),  # ages, not dates
     ],
 )
@@ -149,6 +156,8 @@ def test_a_day_that_does_not_exist_is_not_a_date():
         ("març", 3),
         ("maig", 5),
         ("setembre", 9),
+        ("desembre", 12),
+        ("des", 12),
         ("January", 1),
         ("APR", 4),
         ("August", 8),
@@ -161,9 +170,9 @@ def test_a_month_is_read_by_its_first_letters_in_three_languages(word, month):
     assert dates.month_number(word) == month
 
 
-@pytest.mark.parametrize("word", ["", None, "123", "10 ", "xyz", " de", "desembre", "desde"])
+@pytest.mark.parametrize("word", ["", None, "123", "10 ", "xyz", " de", "desde"])
 def test_no_month_is_read_from_anything_else(word):
-    # "desembre" is not read either (the Valencian forms read are gener, maig and setembre): "des" would take "desde" too.
+    # "desde" begins like "desembre" and is no month (T-498): until then the month was left out so that this word would not be read.
     assert dates.month_number(word) is None
 
 
