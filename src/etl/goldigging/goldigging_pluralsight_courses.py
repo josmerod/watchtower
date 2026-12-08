@@ -1,10 +1,15 @@
 """ETL for extracting latest courses from Pluralsight.
 
 What the reading keeps (T-477): nothing while its pages load. A page that could not be read, by an error of its reading or by a wait
-for its course selectors that ran out with no course to read after it, keeps its HTML as evidence under
+for its course links that ran out with no course to read after it, keeps its HTML as evidence under
 ``data/pluralsight_courses/output/debug_page_failed_playwright.html``, which the next page that fails overwrites, and one line at
 WARNING names the file by its path from the root of the project. What is said per page and per course goes out at DEBUG; the address
 of each page and the count of the run stay at INFO.
+
+What a page is waited for (T-492): its course links, attached, with one budget. Until 2026-12-08 the reading paused five seconds
+after the navigation and then waited ten more for the first match, in the order of the document, of a list of four selectors to be
+visible. On the catalog that first match was a ``div`` inside a menu of the header that the page keeps hidden, so the wait ran out on
+every page with a line that said no selector had been found, while the ten course links were there and visible.
 """
 
 import asyncio
@@ -27,6 +32,13 @@ from src.utils.file_system import write_json_whole
 # Where the HTML of a page that could not be read is kept, as evidence (T-477): its path from the root of the project, as the base
 # class lays the folders of an ETL out (data/<name>/output/)
 KEPT_PAGE = Path("data") / "pluralsight_courses" / "output" / "debug_page_failed_playwright.html"
+
+# What the reading of a page waits for before it reads the page, and the selector it takes its elements from (T-492): the links of
+# the courses, the first of the list it asks for. On the catalog of 2026-12-08 it was the only selector of the list that matched
+# (ten links, in a live reading and in the page the old code saved); the wait used to ask for a list whose first match in the order
+# of the document was a ``div`` inside a menu of the header that the page keeps hidden, and so ran out on every page.
+COURSE_LINKS = 'a[href*="/courses/"]'
+WAIT_FOR_COURSES_MS = 15000
 
 
 class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
@@ -96,26 +108,27 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
     async def _extract_page_async(self, page, page_num: int) -> list[dict]:
         """Extract courses from a single page using Playwright."""
         url = f"{self.browse_url}?sort=new&page={page_num}"
-        # What the wait for the course selectors catches (T-477): the class of every error of the browser, ``Error``, and under it the one of a
-        # wait that ran out, ``TimeoutError``. It used to catch anything, a task cancelled or an interrupt included.
+        # What the wait for the course links catches (T-477): the class of every error of the browser, ``Error``, and under it the one
+        # of a wait that ran out, ``TimeoutError``. It used to catch anything, a task cancelled or an interrupt included.
         from playwright.async_api import Error as PlaywrightError
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
         try:
             self.logger.info(f"Navigating to: {url}")
             await page.goto(url, timeout=60000)
 
-            # Wait for the page to load and content to be rendered
-            await page.wait_for_timeout(5000)
-
-            # Try to wait for course content to load
+            # Wait for the course links to be attached, with one budget and no pause of courtesy (T-492). The links are what the
+            # reading reads below, so the page is not read before they are there; and what the wait asks for is asked attached,
+            # not visible: whether the first of them is shown says nothing of the rest. The words of the wait that ran out say that
+            # the page is read anyway, because it is: one that gives its courses after the wait was read, and keeps nothing (T-449).
             the_wait_ran_out = False
             try:
-                await page.wait_for_selector(
-                    'div[data-cy*="course"], a[href*="/courses/"], .course-card, [class*="course"]',
-                    timeout=10000,
-                )
-            except PlaywrightError:
-                self.logger.warning(f"No course selectors found on page {page_num}, continuing anyway")
+                await page.wait_for_selector(COURSE_LINKS, state="attached", timeout=WAIT_FOR_COURSES_MS)
+            except PlaywrightTimeoutError:
+                self.logger.warning(f"The course links of page {page_num} did not show in {WAIT_FOR_COURSES_MS // 1000} s: the page is read as it is")
+                the_wait_ran_out = True
+            except PlaywrightError as e:
+                self.logger.warning(f"The wait for the course links of page {page_num} ended with {error_text(e)}: the page is read as it is")
                 the_wait_ran_out = True
 
             # Get page content and parse with BeautifulSoup
@@ -128,10 +141,11 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
             # consumer _extract_course_from_element duck-types both)
             course_elements: list[dict[str, str] | Tag] = []
 
-            # Try multiple selectors that might match Pluralsight's structure
+            # Try multiple selectors that might match Pluralsight's structure. The course links come first (T-492): the wait above
+            # waited for them, and they are what the catalog gives.
             selectors_to_try = [
+                COURSE_LINKS,  # Course URLs
                 'div[data-cy*="course"]',  # Data-cy attributes
-                'a[href*="/courses/"]',  # Course URLs
                 ".course-card",  # Course card class
                 '[class*="course"]',  # Any class containing "course"
                 '[data-testid*="course"]',  # Test ID attributes

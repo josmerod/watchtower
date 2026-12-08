@@ -9,6 +9,11 @@ without a zone of those courses until they are read again.
 What the reading keeps and what it says per page (T-477): a browser made for these tests answers page by page, and the reading
 is the coroutine the ETL runs. A page that loads leaves nothing in the folder of the run, and what is said per page and per
 course is said at DEBUG; only a page that could not be read keeps its HTML, with one line at WARNING.
+
+What a page is waited for (T-492): its course links, attached, with one budget and no pause before it. The cause was read on the
+catalog on 2026-12-08: the old wait asked for the first match, in the order of the document, of a list of four selectors to be
+visible, and that one was a ``div`` inside a menu of the header that the page keeps hidden. A test pins what the reading asks of the
+page.
 """
 
 import json
@@ -23,6 +28,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.config.settings import get_settings
 from src.etl.goldigging import goldigging_pluralsight_courses as module
+from src.exceptions.base import error_text
 from src.models.course import PluralsightCourseModel
 from Tests.conftest import run_coroutine
 from Tests.etl.clocks import madrid_clock, utc_clock
@@ -139,9 +145,11 @@ def test_a_course_without_a_stamp_is_the_oldest_and_takes_the_stamp_of_the_run_t
 
 KEPT_PAGE = "data/pluralsight_courses/output/debug_page_failed_playwright.html"  # as the line of a page that could not be read names the file
 KEPT_NAME = "debug_page_failed_playwright.html"
-FIRST_SELECTOR = 'div[data-cy*="course"]'  # the first selector the reading of a page asks for
+COURSE_LINKS = 'a[href*="/courses/"]'  # what the reading waits for and takes its elements from (T-492): the one the double answers
 TIMED_OUT = PlaywrightError("Page.goto: Timeout 60000ms exceeded.")  # a page that does not load
-THE_WAIT_RAN_OUT = PlaywrightTimeoutError("Page.wait_for_selector: Timeout 10000ms exceeded.")  # a page that shows no course in time
+THE_WAIT_RAN_OUT = PlaywrightTimeoutError("Page.wait_for_selector: Timeout 15000ms exceeded.")  # the course links did not show in time
+RAN_OUT = "The course links of page 1 did not show in 15 s: the page is read as it is"  # what the reading says then
+THE_BROWSER_IS_GONE = PlaywrightError("Page.wait_for_selector: Target page, context or browser has been closed")  # a private subclass of Error, which the import of the package does not give
 GONE = PlaywrightError("Page.content: Target page, context or browser has been closed")  # the browser holds nothing
 A_PAGE = "<html><body>A page made for this file</body></html>"
 
@@ -171,6 +179,9 @@ class _Page:
 
     def __init__(self, pages: dict[int, _Answer]) -> None:
         self.pages, self.current, self.visited = pages, _Answer(), []
+        self.waits: list[tuple[str, str, int | None]] = []  # what each wait asked for: its selector, its state and its budget
+        self.pauses: list[int] = []  # the pauses the reading made, in milliseconds
+        self.asked_for: list[str] = []  # the selectors the reading asked the page for, in order
 
     async def goto(self, url: str, timeout: int | None = None) -> None:
         found = re.search(r"page=(\d+)", url)
@@ -180,9 +191,10 @@ class _Page:
             raise self.current.navigation
 
     async def wait_for_timeout(self, ms: int) -> None:
-        return None
+        self.pauses.append(ms)
 
-    async def wait_for_selector(self, selector: str, timeout: int | None = None) -> None:
+    async def wait_for_selector(self, selector: str, timeout: int | None = None, state: str = "visible") -> None:
+        self.waits.append((selector, state, timeout))
         if self.current.wait is not None:
             raise self.current.wait
 
@@ -192,7 +204,8 @@ class _Page:
         return self.current.held
 
     async def query_selector_all(self, selector: str) -> list[_Element]:
-        return list(self.current.elements or []) if selector == FIRST_SELECTOR else []
+        self.asked_for.append(selector)
+        return list(self.current.elements or []) if selector == COURSE_LINKS else []
 
 
 class _Browser:
@@ -312,9 +325,27 @@ def test_the_next_page_that_fails_overwrites_the_dump(monkeypatch: pytest.Monkey
     assert (etl.output_dir / KEPT_NAME).read_text(encoding="utf-8") == later
 
 
+def test_a_page_is_waited_for_by_its_course_links_attached_with_one_budget_and_no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-492. The reading asks the page for its course links, attached, with one budget of fifteen seconds, and for nothing before it.
+
+    Until 2026-12-08 it paused five seconds after the navigation and then asked for the first match, in the order of the document, of a list of
+    four selectors to be visible. On the catalog of that day the first match was a ``div`` inside a menu of the header that the page keeps
+    hidden (an ancestor with ``display: none``): the wait ran out on every page, fifteen seconds in all, with a line that said no selector had
+    been found, while the ten course links were there and visible. The reading went on and took them through the second selector of its list, the
+    links, the only one the catalog matched: that is the selector it waits for now and the first of its list, and the one the double answers.
+    """
+    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer([_Element("beta", "Beta")]))
+
+    assert _titles(_read(etl)) == ["Alpha", "Beta"]
+
+    assert page.waits == [(COURSE_LINKS, "attached", 15000)] * 2  # one ask per page: the links, attached, the whole budget
+    assert page.pauses == []  # no pause of courtesy before the wait
+    assert page.asked_for[0] == COURSE_LINKS  # the reading takes its elements from the selector it waited for
+
+
 def test_a_page_that_showed_no_course_in_time_and_has_none_keeps_its_html(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The wait for the course selectors ran out, and the page gave no course either: the page could not be read, and its HTML is the evidence of what the site
-    answered, as in Viajeros Piratas since T-449. The line of the wait stays, as before."""
+    """The wait for the course links ran out, and the page gave no course either: the page could not be read, and its HTML is the evidence of what
+    the site answered, as in Viajeros Piratas since T-449. The line of the wait says what happened (T-492): not that no selector was found."""
     etl, page = _reading(monkeypatch, _Answer(wait=THE_WAIT_RAN_OUT))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
@@ -322,7 +353,7 @@ def test_a_page_that_showed_no_course_in_time_and_has_none_keeps_its_html(monkey
 
     assert _files(etl) == [KEPT_NAME]
     assert _loud(etl, caplog) == [
-        ("WARNING", "No course selectors found on page 1, continuing anyway"),
+        ("WARNING", RAN_OUT),
         ("WARNING", f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
     ]
 
@@ -334,7 +365,7 @@ def test_a_page_whose_wait_ran_out_and_then_gave_its_courses_keeps_nothing(monke
 
     assert _titles(_read(etl)) == ["Alpha"]
 
-    assert _files(etl) == [] and _loud(etl, caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
+    assert _files(etl) == [] and _loud(etl, caplog) == [("WARNING", RAN_OUT)]
 
 
 def test_a_page_that_loads_and_brings_no_course_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -363,22 +394,22 @@ def test_when_the_html_cannot_be_read_one_line_says_so_and_no_file_is_written(mo
 
 
 @pytest.mark.parametrize(
-    "raised",
+    ("raised", "said"),
     [
-        PlaywrightTimeoutError("Page.wait_for_selector: Timeout 10000ms exceeded."),  # the wait ran out
-        PlaywrightError("Page.wait_for_selector: Target page, context or browser has been closed"),  # the page or the browser is gone: a private subclass of Error, which the import of the package does not give
+        (THE_WAIT_RAN_OUT, RAN_OUT),  # the wait ran out
+        (THE_BROWSER_IS_GONE, f"The wait for the course links of page 1 ended with {error_text(THE_BROWSER_IS_GONE)}: the page is read as it is"),  # the page or the browser is gone
     ],
     ids=["TimeoutError", "Error"],
 )
-def test_the_wait_for_the_selectors_catches_the_errors_of_the_browser_and_goes_on(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raised: Exception) -> None:
-    """The wait for the course selectors catches what the browser raises: the two classes its package gives, ``TimeoutError`` and ``Error``, under which its private
-    ``TargetClosedError`` sits. It does what it did inside: one line at WARNING, and the reading goes on."""
+def test_the_wait_for_the_course_links_catches_the_errors_of_the_browser_and_goes_on(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raised: Exception, said: str) -> None:
+    """The wait for the course links catches what the browser raises: the two classes its package gives, ``TimeoutError`` and ``Error``, under which its private
+    ``TargetClosedError`` sits. It does what it did inside: one line at WARNING, which says what ended the wait (T-492), and the reading goes on."""
     etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")], wait=raised))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     assert _titles(_read(etl)) == ["Alpha"]
 
-    assert _loud(etl, caplog) == [("WARNING", "No course selectors found on page 1, continuing anyway")]
+    assert _loud(etl, caplog) == [("WARNING", said)]
 
 
 def test_an_error_of_another_class_out_of_the_wait_is_not_hidden_by_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
