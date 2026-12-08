@@ -3,6 +3,7 @@
 HTML fixtures reproduce the structure of an audible.es results page (the hover card with bare rows, then the labelled list), and the pages ``extract()`` reads are served from a dict: nothing touches the network.
 """
 
+import json
 import logging
 import re
 from datetime import date, datetime, timezone
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import requests
 
 import src.etl.base as etl_base
 import src.etl.goldigging.audible_releases_etl as audible
@@ -28,6 +30,8 @@ from src.etl.goldigging.audible_releases_etl import (
     publication_window,
     to_record,
 )
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 
 TODAY = date(2026, 11, 27)
 UTC = timezone.utc
@@ -328,11 +332,68 @@ def test_max_pages_can_be_lowered(etl):
     assert len(etl.extract()) == 2
 
 
-def test_a_page_that_fails_to_load_keeps_the_earlier_ones(etl):
-    etl.served[1] = _page(SPANISH)
+# A page that fails (T-494): the error of the page comes out of the reading, and the run fails before anything is loaded.
+THE_ADDRESS = "https://example.invalid/newreleases?page=2&key=NOT-A-REAL-KEY"  # made up, the key too: as the message of a request error repeats the address it asked for
+KEY = "NOT-A-REAL-KEY"
+PREVIOUS_FILE = b'[{"title": "The book of the run before"}]'  # the file of the run before, byte for byte
 
-    assert [r["title"] for r in etl.extract()] == ["La escuela que quiero"]  # page 2 raises inside _get
-    assert etl.asked == [1, 2]
+
+def a_refused_page() -> requests.exceptions.HTTPError:
+    """The error ``requests`` raises for a 503, raised here and caught at once: it carries a frame, and its message repeats the address."""
+    answer = requests.Response()
+    answer.status_code = 503
+    with pytest.raises(requests.exceptions.HTTPError) as caught:
+        raise requests.exceptions.HTTPError(f"503 Server Error: Service Unavailable for url: {THE_ADDRESS}", response=answer)
+    return caught.value
+
+
+def refusing_the_second_page(etl, monkeypatch, mistake: BaseException) -> list[int]:
+    """Make the second page raise ``mistake`` when it is asked for; the pages asked for are kept, in order."""
+    read = etl._get
+    asked: list[int] = []
+
+    def get(url: str) -> str:
+        page = int(parse_qs(urlparse(url).query)["page"][0])
+        asked.append(page)
+        if page == 2:
+            raise mistake
+        return read(url)
+
+    monkeypatch.setattr(etl, "_get", get)
+    return asked
+
+
+def test_a_page_that_fails_to_load_ends_the_reading_with_its_error(etl, monkeypatch, caplog: pytest.LogCaptureFixture):
+    """T-494. Until 2026-12-08 a page that failed ended the reading with what the pages before it gave and a line of error, and the run went on. The error of the page comes out of ``extract()`` now, the same object, and nothing of the reading is answered."""
+    etl.served[1] = _page(SPANISH)
+    mistake = a_refused_page()
+    refusing_the_second_page(etl, monkeypatch, mistake)
+
+    with caplog.at_level(logging.INFO, logger=etl.logger.name), pytest.raises(requests.exceptions.HTTPError) as caught:
+        etl.extract()
+
+    assert caught.value is mistake  # the same error, from the page that failed
+    said = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
+    assert said[0].startswith("Reading Audible new releases from") and said[1:] == ["Scraping Audible releases page 1...", "Scraping Audible releases page 2..."]  # the reading ends at the page that failed: it counts nothing, and says nothing of an end
+    assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
+
+
+def test_through_the_base_class_a_run_whose_page_fails_ends_with_error_and_the_file_of_the_run_before_stays(etl, monkeypatch, caplog: pytest.LogCaptureFixture):
+    """T-494. The base class asks the reading again three times, and each attempt dies at the same page. The run ends with ``ETLError``: ``load()`` is never reached, so the file of the run before stays byte for byte and no CSV is written, and the summary of the run says it failed."""
+    etl.served[1] = _page(SPANISH)
+    asked = refusing_the_second_page(etl, monkeypatch, a_refused_page())
+    previous = etl.output_dir / "audible_releases_latest.json"
+    previous.write_bytes(PREVIOUS_FILE)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(ETLError) as caught:
+        etl.run()
+
+    assert error_text(caught.value) == "ETLError: ETL process 'audible_releases' failed: HTTPError 503"
+    assert asked == [1, 2] * (etl.max_retries + 1)  # every attempt reads from the first page and ends at the second
+    assert previous.read_bytes() == PREVIOUS_FILE and not (etl.output_dir / "audible_releases_latest.csv").exists()
+    assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
+    assert json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))["success"] is False
+    assert KEY not in caplog.text and THE_ADDRESS not in caplog.text
 
 
 def test_transform_keeps_one_record_per_link_and_drops_the_linkless(etl):
