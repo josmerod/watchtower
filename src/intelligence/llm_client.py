@@ -139,10 +139,15 @@ class MockLLMClient(LLMClient):
         return "[MOCK] AI analysis of text."
 
     def extract_structured_data(self, text: str, schema: Any, prompt: str) -> Any | None:
-        # Return empty/default instance if possible, or None
+        """Give an empty instance of ``schema`` when it allows one, and None when it does not.
+
+        What ``schema()`` raises for that is caught by its class (T-495): a model that refuses an empty instance (a ``ValueError``) and
+        a schema that takes no empty call (a ``TypeError``) give None, as the real client does when it cannot answer. Anything else
+        comes out: a bare ``except`` answered None for a broken schema too.
+        """
         try:
             return schema()
-        except:
+        except (TypeError, ValueError):
             return None
 
 

@@ -192,7 +192,6 @@ ignore = [
     "RUF012",  # Mutable class annotations should be ClassVar
     "RUF013",  # PEP 484 implicit Optional
     "E402",    # module-level import not at top (many ETLs set env first)
-    "E722",    # bare except (existing pattern, flagged for cleanup)
     "F401",    # unused imports (many __init__.py re-exports, dynamic imports)
     "E741",    # ambiguous variable name (l, I, O) — cosmetic
     "E501",    # line too long (line-length=210 already generous)
