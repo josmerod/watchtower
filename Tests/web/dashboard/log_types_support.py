@@ -100,11 +100,18 @@ class Unreadable:
 
 
 class Unwritable:
-    """A file whose folder can be made and that cannot be written: ``write_text`` raises the failure."""
+    """A file that is there and reads whole (an empty object), whose folder can be made and that cannot be written:
+    ``write_text`` raises the failure. A writer that reads its file before it writes it finds a sound one."""
 
     def __init__(self, error: BaseException) -> None:
         self._error = error
         self.parent = SimpleNamespace(mkdir=lambda *args, **kwargs: None)
+
+    def exists(self) -> bool:
+        return True
+
+    def read_text(self, *args: Any, **kwargs: Any) -> str:
+        return "{}"
 
     def write_text(self, *args: Any, **kwargs: Any) -> int:
         raise self._error

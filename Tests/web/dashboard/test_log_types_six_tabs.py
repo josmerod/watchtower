@@ -6,8 +6,9 @@ first names the type and holds neither the address nor the key; the second keeps
 
 Six lines printed a traceback (``logger.exception`` and one ``exc_info=True``): the list of Precios, the list and
 the notice of Valencia Events, its star, and the controller of Shortcuts. Each keeps its words and carries the
-frames of ``error_frames``. Two handlers of Shortcuts catch ``OSError`` (and ``ValueError``) only, and are met
-with a failure of that class that carries the request error's message. A line at WARNING stays at its level.
+frames of ``error_frames``. Three handlers of Shortcuts catch ``OSError`` (and ``ValueError``) only, and are met
+with a failure of that class that carries the request error's message; one of them reads the custom file before it
+is written (T-496). A line at WARNING stays at its level.
 
 The callbacks are called the way the browser calls them, POST /_dash-update-component on a bare Dash app through
 Flask's test client. Fixtures only: nothing under data/ is read or written (the channel of Videos is written
@@ -118,10 +119,11 @@ SHORTCUTS_ASK = [
 ]
 
 SHORTCUTS = [
-    say.direct("shortcuts:79", shortcuts_tab, shortcuts_tab._load_custom_raw, fail=a_custom_file_that_cannot_be_read, as_type=OSError, level=logging.WARNING, log=True),
-    say.direct("shortcuts:91", shortcuts_tab, lambda: shortcuts_tab._persist_custom({}), fail=a_custom_file_that_cannot_be_written, as_type=OSError, log=True),
-    say.fired("shortcuts:461", shortcuts_tab, shortcuts_tab.register_shortcuts_callbacks, "shortcuts-cards-container.children", changed="search-shortcuts-input.value", inputs=SHORTCUTS_ASK, through="search-shortcuts-input", names=("get_shortcuts_data",), frames=True, page=True),
-    say.direct("shortcuts:475", shortcuts_tab, shortcuts_tab.get_all_shortcuts, broken=("predefined_shortcuts_repo", "custom_shortcuts_repo"), level=logging.WARNING, log=True),
+    say.direct("shortcuts:80", shortcuts_tab, shortcuts_tab._load_custom_raw, fail=a_custom_file_that_cannot_be_read, as_type=OSError, level=logging.WARNING, log=True),
+    say.direct("shortcuts:100", shortcuts_tab, lambda: shortcuts_tab._persist_custom({}), fail=a_custom_file_that_cannot_be_read, as_type=OSError, log=True),
+    say.direct("shortcuts:118", shortcuts_tab, lambda: shortcuts_tab._persist_custom({}), fail=a_custom_file_that_cannot_be_written, as_type=OSError, log=True),
+    say.fired("shortcuts:488", shortcuts_tab, shortcuts_tab.register_shortcuts_callbacks, "shortcuts-cards-container.children", changed="search-shortcuts-input.value", inputs=SHORTCUTS_ASK, through="search-shortcuts-input", names=("get_shortcuts_data",), frames=True, page=True),
+    say.direct("shortcuts:502", shortcuts_tab, shortcuts_tab.get_all_shortcuts, broken=("predefined_shortcuts_repo", "custom_shortcuts_repo"), level=logging.WARNING, log=True),
 ]
 
 
