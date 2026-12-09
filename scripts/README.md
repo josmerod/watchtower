@@ -18,8 +18,7 @@ removed on 2026-12-02; `docs/QUICKSTART.md` is the install path.
 
 Scripts here are organized loosely by purpose:
 
-- **Remote ops**: `restart_container.py`, `restart_unraid_docker.py`,
-  `start_unraid_docker.py`, `get_logs.py`, `debug_remote_logs.py`.
+- **Remote ops**: `start_unraid_docker.py`, `get_logs.py`, `debug_remote_logs.py`.
 - **Install / validation**: `install_dev.py`
   (`validate_project.py` removed 2026-11-25: it validated a requirements.txt
   that no longer exists — deps come from `uv sync`).
