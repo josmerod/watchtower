@@ -8,10 +8,14 @@ the file is a path-like stand-in, nothing touches data/.
 """
 
 import json
+import logging
 from types import SimpleNamespace
 
+import dash
 import pytest
+from dash import no_update
 
+from src.exceptions.etl import ETLError
 from src.web.dashboard.components import knowledge_garden_tab as tab
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.saved_items import SAVE_CANDIDATES
@@ -148,19 +152,20 @@ def test_external_change_is_read_again(saved_file):
 
 def test_write_with_an_unchanged_stamp_is_read_again(saved_file):
     # stat() reports the same (mtime, size) before and after each write: only
-    # the write counter can tell the star toggles happened.
+    # the write counter can tell the star toggles happened. Each toggle reads
+    # the file once more itself, right before it writes.
     saved_file.text = json.dumps([_record("Anna")])
     assert saved_items.is_saved(_record("Anna")["hash"]) is True
     reads = saved_file.reads
 
     assert saved_items.toggle_saved({"title": "Otto", "url": None, "tab": "news"}) is True
     assert saved_items.is_saved(_record("Otto")["hash"]) is True
-    assert saved_file.reads == reads + 1
+    assert saved_file.reads == reads + 2
 
     assert saved_items.toggle_saved({"title": "Otto", "url": None, "tab": "news"}) is False
     assert saved_items.is_saved(_record("Otto")["hash"]) is False
     assert saved_items.is_saved(_record("Anna")["hash"]) is True
-    assert saved_file.reads == reads + 2
+    assert saved_file.reads == reads + 4
 
 
 def test_records_come_back_newest_first_after_every_change(saved_file):
@@ -183,6 +188,70 @@ def test_each_caller_gets_its_own_list(saved_file):
     first[0]["title"] = "Renamed by a caller"
 
     assert [s["title"] for s in saved_items.load_saved()] == ["Kept"]
+
+
+# ---------------------------------------------------------------------------
+# Nothing is written over a file that cannot be read whole (T-496)
+# ---------------------------------------------------------------------------
+
+KEPT = "nothing was changed, and the file is left as it is"
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the error quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("held", "how"),
+    [("{ not json", f"JSONDecodeError: {_what_the_decoder_says('{ not json')}"), ('{"not": "a list"}', None), ('[{"hash": "kept"}, "a string of another kind"]', None)],
+    ids=["cut", "not-a-list", "another-kind"],
+)
+def test_no_star_is_toggled_over_a_file_that_cannot_be_read_whole(saved_file, held, how):
+    """The stars are the user's own work, and nowhere else. Until 2026-12-09 a saved file that was there and could not be read
+    whole was taken as empty, and the click that followed rewrote it with that one record alone, for good (found by the census
+    of T-496 outside ``src/etl``). The toggle ends with an error, and the file stays as it is."""
+    saved_file.text = held
+    item = {"title": "New", "url": "http://example.com/new", "tab": "news"}
+
+    with pytest.raises(ETLError) as caught:
+        saved_items.toggle_saved(item)
+
+    reason = f"The saved items file is there and cannot be read whole ({how})" if how else "The saved items file is there and holds no list of records"
+    assert str(caught.value) == f"{reason}: {KEPT}"
+    assert saved_file.text == held
+
+
+def test_no_star_is_toggled_over_a_file_that_cannot_be_opened(saved_file, monkeypatch):
+    saved_file.text = json.dumps([_record("Kept")])
+
+    def refusing(encoding="utf-8"):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(saved_file, "read_text", refusing)
+
+    with pytest.raises(ETLError) as caught:
+        saved_items.toggle_saved({"title": "New", "tab": "news"})
+
+    assert str(caught.value) == f"The saved items file is there and cannot be read whole (PermissionError: denied): {KEPT}"
+    assert saved_file.text == json.dumps([_record("Kept")])
+
+
+def test_the_star_button_stays_as_it_was_and_the_log_says_why(saved_file, caplog):
+    """Through the callback: no output changes, so the button neither fills nor empties, and the line of the toggle says what
+    happened to the file."""
+    saved_file.text = "{ not json"
+    item = {"title": "New", "url": "http://example.com/new", "tab": "news"}
+    h = saved_items.register_candidate(item, "news")
+
+    with caplog.at_level(logging.ERROR, logger=saved_items.logger.name):
+        assert saved_items.toggle_response(h) == (dash.no_update, dash.no_update, dash.no_update)
+
+    assert saved_file.text == "{ not json"
+    [line] = caplog.records
+    assert line.getMessage().startswith(f"Error computing saved-item toggle response: ETLError: The saved items file is there and cannot be read whole (JSONDecodeError: {_what_the_decoder_says('{ not json')}): {KEPT}")
 
 
 # ---------------------------------------------------------------------------
