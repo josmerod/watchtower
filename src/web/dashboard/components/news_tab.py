@@ -886,11 +886,11 @@ def render_news_tab():
             html.Div(
                 [
                     html.Button(
-                        "👁 Marcar mostrados como leido",
+                        "👁 Marcar mostrados como leído",
                         id="news-mark-all-read",
                         # The three classes are what assets/js/read_state.js binds; the Feeds toolbar has the same ones.
                         className="btn btn-sm btn-outline-secondary me-2 wt-mark-all-read",
-                        title="Marca los items mostrados como leido (persiste en este navegador)",
+                        title="Marca los items mostrados como leído (persiste en este navegador)",
                     ),
                     html.Button(
                         "🙈 Ocultar leídos: NO",
