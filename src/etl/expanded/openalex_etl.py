@@ -84,7 +84,10 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
         self.api_metrics = OpenAlexMetricsModel()
 
     def extract(self) -> list[dict[str, Any]]:
-        """Extract works from OpenAlex API.
+        """Extract works from OpenAlex API, one request per concept.
+
+        A concept that fails ends the reading: the error comes out of here, the base class fails the run and ``load`` is
+        never reached, so the file of the run before stays as it is (T-501).
 
         Returns:
             List of raw work dictionaries.
@@ -93,19 +96,13 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
 
         all_works = []
 
-        # Extract by concepts
+        # Extract by concepts. Nothing catches what a concept raises (T-501). Until 2026-12-09 the error was said here and the loop
+        # went on: on 2026-12-08 the run of the 11:07 CET brought the works of one concept of eight, the other seven in 429, and
+        # ``load`` wrote them over the file of the eight.
         for concept in self.concepts:
-            try:
-                works = self._fetch_by_concept(concept)
-                all_works.extend(works)
-                self.logger.info(f"Fetched {len(works)} works for concept: {concept}")
-            except Exception as e:
-                self.logger.error(f"Failed to fetch concept '{concept}': {error_text(e)}")  # the class and the status: the message of a request error repeats the address (T-410)
-                self.metrics.add_error_detail(
-                    error_message=f"Concept failed: {concept}",
-                    error_type=type(e).__name__,
-                    context={"concept": concept},
-                )
+            works = self._fetch_by_concept(concept)
+            all_works.extend(works)
+            self.logger.info(f"Fetched {len(works)} works for concept: {concept}")
 
         self.logger.info(f"Extraction complete: {len(all_works)} total works")
         self.api_metrics.total_works_discovered = len(all_works)
@@ -313,9 +310,8 @@ class OpenAlexETL(BaseETL[dict[str, Any], OpenAlexWorkModel]):
         # Convert to dicts
         works_data = [w.model_dump(mode="json") for w in data]
 
-        # Guard (2026-09-16): if every concept request failed (e.g. OpenAlex
-        # daily quota exhausted -> all 429), do NOT overwrite the last good
-        # openalex_latest.json with an empty file. Keep the previous data.
+        # Guard (2026-09-16): a day when no concept answers a work must not overwrite the last good openalex_latest.json with an
+        # empty file. Since T-501 a failed concept does not get here: the reading ends with its error and nothing is written.
         if not works_data:
             self.logger.warning("No works to load — skipping write to avoid clobbering previous data (likely rate-limit/quota failure).")
             return

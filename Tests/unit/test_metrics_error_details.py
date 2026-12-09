@@ -253,7 +253,7 @@ SHOWN = ("records_extracted", "records_transformed", "records_loaded", "records_
 
 
 class _DyingETL(BaseETL[dict[str, Any], dict[str, Any]]):
-    """Asks nothing: ``extract`` notes one error for a concept as ``openalex_etl`` does, and then dies. It never gets past it."""
+    """Asks nothing: ``extract`` notes one error for a concept, as ``openalex_etl`` did until T-501, and then dies. It never gets past it."""
 
     def extract(self) -> list[dict[str, Any]]:
         self.metrics.add_error_detail(error_message="Concept failed: machine learning", error_type="HTTPError", context={"concept": "machine learning"})
