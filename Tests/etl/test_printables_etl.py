@@ -19,8 +19,11 @@ import pytest
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.previous_file import ENDS_HERE
 from src.etl.stl import common
 from src.etl.stl import printables_etl as etl
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 LISTINGS = ("popular", "newest")
@@ -89,6 +92,16 @@ def _latest(tmp_path: Path, listing: str) -> Path:
 
 
 READ_NOTHING = "Printables ETL read nothing: "
+CUT = b'[{"url": "https://www.printables.com/model/1-kept", "first_seen": "2026-11-3'  # cut where a run died while writing: not JSON
+HOW_IT_IS_READ = "The file of the run before (printables_newest_latest.json) could not be read whole (JSONDecodeError: "  # the line of the day, without what the decoder says
+OLD_FILE = '[{"url": "https://www.printables.com/model/0-kept", "first_seen": "2026-11-30T06:00:00Z"}]'  # what a previous ``_latest`` file holds: records, as the ETL writes them
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
 
 
 def _tree(folder: Path) -> dict[str, bytes]:
@@ -97,10 +110,10 @@ def _tree(folder: Path) -> dict[str, bytes]:
 
 
 def _previous_listings(folder: Path) -> None:
-    """A previous ``_latest`` file per listing, as a run that read nothing must leave them."""
+    """A previous ``_latest`` file per listing, as a run that read nothing must leave them: records, as the ETL writes them."""
     folder.mkdir(parents=True, exist_ok=True)
     for listing in LISTINGS:
-        _latest(folder, listing).write_text(f"[the previous {listing} listing]", encoding="utf-8")
+        _latest(folder, listing).write_text(OLD_FILE, encoding="utf-8")
 
 
 @pytest.fixture(autouse=True)
@@ -310,6 +323,26 @@ class TestFetchListing:
 
 
 class TestRun:
+    def test_a_previous_file_that_cannot_be_read_ends_the_run_before_any_listing_is_asked(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """The first sightings are nowhere else once the files are written again: a run that cannot read one of them ends there, through the wrapper of
+        ``main()``, asks nothing and writes nothing (T-496)."""
+        calls = _serve_listings(monkeypatch, "popular", "newest")
+        monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
+        cut = tmp_path / "data" / "stl" / "printables_newest_latest.json"
+        cut.parent.mkdir(parents=True)
+        cut.write_bytes(CUT)
+        before = _tree(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger=common.logger.name), pytest.raises(ETLError) as caught:
+            etl.main()
+
+        reason = f"{HOW_IT_IS_READ}{_what_the_decoder_says(CUT.decode('utf-8'))}): {ENDS_HERE}"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        loud = [(record.levelno, record.name, record.getMessage()) for record in caplog.records if record.levelno >= logging.WARNING]
+        assert loud == [(logging.ERROR, common.logger.name, reason), (logging.ERROR, etl.logger.name, f"Printables ETL failed: ETLError: {reason}")]
+        assert calls == []
+        assert _tree(tmp_path) == before
+
     def test_both_listings(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _no_polite_wait: list[float]):
         calls = _serve_listings(monkeypatch, "popular", "newest")
 
@@ -343,12 +376,12 @@ class TestRun:
 
     def test_a_refused_listing_leaves_its_file_as_it_was(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         _serve(monkeypatch, _response(_payload("popular")), _response("", 403, {"cf-mitigated": "challenge"}))
-        _latest(tmp_path, "newest").write_text("[the previous newest listing]", encoding="utf-8")
+        _latest(tmp_path, "newest").write_text(OLD_FILE, encoding="utf-8")
 
         written = etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
         assert written == {"popular": 6, "newest": 0}
-        assert _latest(tmp_path, "newest").read_text(encoding="utf-8") == "[the previous newest listing]"
+        assert _latest(tmp_path, "newest").read_text(encoding="utf-8") == OLD_FILE
         assert sorted(path.name for path in tmp_path.iterdir()) == ["printables_newest_latest.json", "printables_popular_20261201_060000.json", "printables_popular_latest.json"]
 
     def test_a_listing_with_nothing_left_after_the_blocklist_keeps_its_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -356,10 +389,10 @@ class TestRun:
         for item in payload["data"]["searchPrints2"]["items"]:
             item["nsfw"] = True
         _serve(monkeypatch, _response(payload), _response(_payload("newest")))
-        _latest(tmp_path, "popular").write_text("[the previous popular listing]", encoding="utf-8")
+        _latest(tmp_path, "popular").write_text(OLD_FILE, encoding="utf-8")
 
         assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"popular": 0, "newest": 6}
-        assert _latest(tmp_path, "popular").read_text(encoding="utf-8") == "[the previous popular listing]"
+        assert _latest(tmp_path, "popular").read_text(encoding="utf-8") == OLD_FILE
 
     def test_a_refusal_on_every_listing_fails_the_run_and_keeps_the_previous_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         """Every listing refused: nothing is written, the files stay as they were, and the run ends with an error, not with exit 0."""

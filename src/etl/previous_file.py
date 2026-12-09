@@ -27,23 +27,25 @@ from src.exceptions.etl import ETLError
 ENDS_HERE = "the run ends here and leaves the file as it is"
 
 
-def unreadable(cause: BaseException, logger: logging.Logger, etl_name: str | None = None, phase: str | None = None) -> ETLError:
+def unreadable(cause: BaseException, logger: logging.Logger, etl_name: str | None = None, phase: str | None = None, which: str | None = None) -> ETLError:
     """The error of a file of the run before that could not be read whole, said in one line at ERROR by ``logger``.
 
     The line and the error say how it could not be read, through ``error_text``: the class of what failed and, for a
     local error of a file, its message. The path of the file is not in the line: the logger says which ETL speaks, and
-    each names its file in its own way.
+    each names its file in its own way. An ETL that reads several gives ``which``.
 
     Args:
         cause: What failed in the reading: the error of the file, or the ``ValueError`` of a file that is not what it should hold.
         logger: The logger of the ETL: the line goes out under its name.
         etl_name: The name the base class gives its ETL, for the context of the error; None for a plain module.
         phase: The stage that reads the file, for the same context.
+        which: The name of the file among several the ETL reads, when the line has to say which one.
 
     Returns:
         The error to raise, from ``cause``: ``raise unreadable(e, self.logger, self.name, "load") from e``.
     """
-    reason = f"The file of the run before could not be read whole ({error_text(cause)}): {ENDS_HERE}"
+    named = f" ({which})" if which else ""
+    reason = f"The file of the run before{named} could not be read whole ({error_text(cause)}): {ENDS_HERE}"
     logger.error(reason)
     return ETLError(reason, etl_name=etl_name, phase=phase)
 
@@ -55,15 +57,32 @@ def _every_record(data: Any, each: type | None) -> bool:
     return all(isinstance(record, each) for record in (data.values() if isinstance(data, dict) else data))
 
 
+def _holds_records(data: Any, under: str | None, each: type | None) -> bool:
+    """Whether ``data`` holds its records whole: under ``under`` there is a list, and every record is of the class ``each`` when it is given."""
+    if under is not None and not (isinstance(data, dict) and isinstance(data.get(under), list)):
+        return False
+    records = data.get(under) if under is not None else data
+    return _every_record(records, each)
+
+
 def read_previous(
-    path: Path | str | PathLike[str], *, what: str, shape: type | tuple[type, ...], logger: logging.Logger, each: type | None = None, etl_name: str | None = None, phase: str | None = None
+    path: Path | str | PathLike[str],
+    *,
+    what: str,
+    shape: type | tuple[type, ...],
+    logger: logging.Logger,
+    each: type | None = None,
+    etl_name: str | None = None,
+    phase: str | None = None,
+    under: str | None = None,
+    which: str | None = None,
 ) -> Any | None:
     """The JSON of ``path``, the file of the run before, whole; None when the file is missing.
 
     A file that is there and cannot be read whole ends the run before anything is written: cut, not JSON, not UTF-8,
-    not the ``shape`` of what the ETL writes at the top level, or, when ``each`` is given, with a record of another
-    kind among the rest. One line at ERROR says how, and ``ETLError`` comes out of the reading. Nothing is written
-    over the file.
+    not the ``shape`` of what the ETL writes at the top level, nothing under ``under``, or, when ``each`` is given,
+    with a record of another kind among the rest. One line at ERROR says how, and ``ETLError`` comes out of the
+    reading. Nothing is written over the file.
 
     The file is missing before the first run that writes it, and after somebody took it away by hand: the caller then
     starts from an empty value.
@@ -77,6 +96,9 @@ def read_previous(
             a map of stamps; None when the records are of more than one kind.
         etl_name: The name the base class gives its ETL; None for a plain module.
         phase: The stage that reads the file.
+        under: The key the file keeps its records under (``{"metadata": ..., "items": [...]}``): then the value under
+            it must be a list, and ``each`` is the class of its elements.
+        which: The name of the file among several the ETL reads, for the line of the day it could not be read.
 
     Returns:
         What the file holds, or None when it is missing.
@@ -89,12 +111,12 @@ def read_previous(
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as failure:
-        raise unreadable(failure, logger, etl_name, phase) from failure
+        raise unreadable(failure, logger, etl_name, phase, which) from failure
     try:
         data = json.loads(text)
     except ValueError as failure:
-        raise unreadable(failure, logger, etl_name, phase) from failure
-    if not isinstance(data, shape) or not _every_record(data, each):
+        raise unreadable(failure, logger, etl_name, phase, which) from failure
+    if not isinstance(data, shape) or not _holds_records(data, under, each):
         wrong = ValueError(f"the file holds no {what}")
-        raise unreadable(wrong, logger, etl_name, phase) from wrong
+        raise unreadable(wrong, logger, etl_name, phase, which) from wrong
     return data

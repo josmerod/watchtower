@@ -17,7 +17,6 @@ is left out before anything is stored. Its position stays empty: nothing takes i
 many were left out of each listing, and their names at DEBUG only.
 """
 
-import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +25,7 @@ from typing import Any
 import requests
 
 from src.etl.github.trendshift_etl import adult_marker
+from src.etl.previous_file import read_previous
 from src.models.stl import StlList, StlModel, StlSite
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -113,24 +113,24 @@ def load_first_seen(paths: list[Path]) -> dict[str, datetime]:
 
     A model on several files keeps its oldest sighting: it is one list of first
     detections per model, not one per listing. A missing file contributes
-    nothing. A broken one contributes nothing either, with a warning: its
-    models are then dated as detected now.
+    nothing: the first run of that listing.
+
+    A file that is there and cannot be read whole ends the reading with
+    ``ETLError``, before any listing is asked and before any file is written
+    again (T-496): every file it reads is written again by the same run, and
+    a sighting is nowhere else. One line at ERROR names the file and says how
+    it could not be read. Until 2026-12-09 such a file contributed nothing,
+    with a warning, and its models were dated as detected now.
+
+    Raises:
+        ETLError: A file is there and cannot be read whole.
     """
     stamps: dict[str, datetime] = {}
     for path in paths:
-        if not path.exists():
-            continue
-        try:
-            previous = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            logger.warning(f"Could not read {path.name} to keep the first-seen dates ({exc})")
-            continue
-        if not isinstance(previous, list):
-            logger.warning(f"{path.name} is not a list of records: its first-seen dates are not kept")
+        previous = read_previous(path, what="list of records", shape=list, each=dict, logger=logger, which=path.name)
+        if previous is None:
             continue
         for record in previous:
-            if not isinstance(record, dict):
-                continue
             url, stamp = as_text(record.get("url")), as_datetime(record.get("first_seen"))
             if url and stamp:
                 stamps[url] = min(stamps.get(url, stamp), stamp)

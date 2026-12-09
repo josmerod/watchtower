@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ except Exception:
     PapersWithCodeClient = None
 
 from src.etl.base import BaseETL
+from src.exceptions.base import error_text
 from src.utils.file_system import write_json_whole
 from src.utils.github_utils import find_github_links_in_text, get_github_repo_info, get_github_repo_info_batch
 from src.utils.nlp_classifier import NLPContentClassifier
@@ -49,16 +51,29 @@ def _paper_key(paper_id: Any) -> str:
     return re.sub(r"v\d+$", "", str(paper_id))
 
 
-def _previous_github_info(path: Path) -> dict[str, dict[str, Any]]:
+# What a run keeps of the GitHub fields of the previous papers when their file could not be read (T-496)
+NOT_KEPT = "none are kept in this run; the first run the keyless quota lets through reads them again"
+
+
+def _previous_github_info(path: Path, logger: logging.Logger) -> dict[str, dict[str, Any]]:
     """The GitHub fields of the papers of a previous ``arxiv_papers_latest.json``, by paper id without its version.
 
-    Only the papers that hold a repository are kept. A file that is missing or unreadable gives an empty mapping.
+    Only the papers that hold a repository are kept. A file that is missing gives an empty mapping: the first run.
+
+    A file that is there and cannot be read whole gives an empty mapping too, with one line at WARNING (T-496). This is
+    a cache, not a record: the fields are asked again whenever the keyless quota lets a lookup through (T-344), and a
+    run that failed here would take every paper of the tab stale for an enrichment. Until 2026-12-09 such a file said
+    nothing.
     """
     try:
         previous = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:  # not text, or cannot be opened
+        logger.warning(f"The GitHub fields of the previous papers could not be read ({error_text(exc)}): {NOT_KEPT}")
         return {}
     if not isinstance(previous, list):
+        logger.warning(f"The previous papers file holds no list of papers: {NOT_KEPT}")
         return {}
     kept: dict[str, dict[str, Any]] = {}
     for paper in previous:
@@ -238,7 +253,7 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
                     # The quota of the keyless API is spent on many a cycle (T-344): the paper keeps what the
                     # previous run found for the same repository instead of showing nothing until a good run
                     if previous_github is None:
-                        previous_github = _previous_github_info(self.data_dir / "arxiv_papers_latest.json")
+                        previous_github = _previous_github_info(self.data_dir / "arxiv_papers_latest.json", self.logger)
                     earlier = previous_github.get(_paper_key(paper.get("id")))
                     if earlier and str(earlier["github_html_url"]).lower() == urls[0].lower():
                         github_info.update(earlier)

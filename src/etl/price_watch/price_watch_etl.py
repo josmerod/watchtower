@@ -59,6 +59,7 @@ from src.etl.price_watch.adapters import ADAPTERS
 from src.etl.price_watch.adapters.base import Adapter, Offer
 from src.etl.price_watch.common import SourceError, logger
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.price_watch import PriceRow, WatchProduct
 
 Fetcher = Callable[..., str]
@@ -369,7 +370,12 @@ def _failure_parts(result: CycleResult) -> list[str]:
 
 
 def main() -> int:
-    """Run the cycle against the project root; 0 when it ran or skipped, 1 when the list cannot be read, a platform refused or is unknown, an alert was kept, the previous snapshot could not be read, or the alerts were not synced."""
+    """Run the cycle against the project root.
+
+    Returns:
+        0 when it ran or skipped; 1 when the list cannot be read, a platform refused or is unknown, an alert was kept, the previous
+        snapshot could not be read, the history of a product could not be read whole, or the alerts were not synced.
+    """
     path = common.products_path()
     if not path.exists():
         logger.info(f"Price watch ETL skipped: no products list at {PRODUCTS_FILE}")
@@ -381,7 +387,11 @@ def main() -> int:
         return 1
     platforms = sum(len(product.platforms) for product in products)
     logger.info(f"Price watch ETL: {len(products)} products on {platforms} platforms")
-    result = run_cycle(products, now=datetime.now(UTC), fetcher=fetch, data_dir=common.data_dir(), rules_file=common.rules_path())
+    try:
+        result = run_cycle(products, now=datetime.now(UTC), fetcher=fetch, data_dir=common.data_dir(), rules_file=common.rules_path())
+    except ETLError as exc:  # the history of a product is there and cannot be read whole: the cycle ended before it wrote anything
+        logger.error(f"Price watch ETL failed: {error_text(exc)}")
+        return 1
     if result.failed:
         logger.error(f"Price watch ETL: {'; '.join(_failure_parts(result))}")
         return 1

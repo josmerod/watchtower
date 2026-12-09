@@ -153,13 +153,12 @@ def test_a_lookup_that_got_something_wins_over_the_previous_run(monkeypatch):
 
 
 def test_without_a_previous_file_a_failed_lookup_is_a_warning(monkeypatch, caplog):
-    """The first run, or an unreadable previous file: the fields are empty and the log says so, as before."""
+    """The first run: the fields are empty and the log says so, as before."""
     _nltk(monkeypatch, has_data=True)
 
     from src.etl.arxiv.arxiv_etl import ArxivETL
 
     etl = ArxivETL()
-    (etl.data_dir / "arxiv_papers_latest.json").write_text("{not json", encoding="utf-8")
 
     with caplog.at_level(logging.INFO, logger=etl.logger.name):
         [paper] = _transform(monkeypatch, etl, [_paper("2401.12345v1", "https://github.com/owner/repo")], {})
@@ -169,6 +168,33 @@ def test_without_a_previous_file_a_failed_lookup_is_a_warning(monkeypatch, caplo
     assert caplog.text.count("Failed to fetch GitHub info for paper 2401.12345v1") == 1
     assert "https://github.com/owner/repo" not in caplog.text
     assert "they keep the values of the previous run" not in caplog.text
+
+
+def test_a_previous_file_that_cannot_be_read_keeps_nothing_and_says_so(monkeypatch, caplog):
+    """The GitHub fields are a cache the next run reads again when the keyless quota answers (T-344): the run goes on with empty fields, and one line
+    at WARNING says that the previous values were not kept (T-496). Until 2026-12-09 such a file said nothing, and the run took its empty
+    mapping for a first run."""
+    _nltk(monkeypatch, has_data=True)
+
+    from src.etl.arxiv.arxiv_etl import ArxivETL
+
+    etl = ArxivETL()
+    (etl.data_dir / "arxiv_papers_latest.json").write_text("{not json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        [paper] = _transform(monkeypatch, etl, [_paper("2401.12345v1", "https://github.com/owner/repo")], {})
+
+    assert paper["github_stars"] is None and paper["github_html_url"] is None
+    said = "The GitHub fields of the previous papers could not be read (JSONDecodeError: " + _what_the_decoder_says("{not json") + "): none are kept in this run; the first run the keyless quota lets through reads them again"
+    assert [(record.levelno, record.getMessage()) for record in caplog.records if record.levelno >= logging.WARNING] == [(logging.WARNING, said), (logging.WARNING, "Failed to fetch GitHub info for paper 2401.12345v1")]
+    assert "https://github.com/owner/repo" not in caplog.text and "they keep the values of the previous run" not in caplog.text
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
 
 
 # --- The stamps the ETL writes name their zone (T-390, outside ``news``) ---

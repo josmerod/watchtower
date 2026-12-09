@@ -38,7 +38,6 @@ the last-update date, do not suggest endorsement.
 from __future__ import annotations
 
 import hashlib
-import json
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -50,6 +49,7 @@ from pydantic import ValidationError
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
 from src.etl.circuit_breaker import CircuitBreaker
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.spanish_public_aid import AidKind, AidTerritory, PortalAidModel, PortalCallStatus
@@ -379,15 +379,22 @@ class PortalAidETL(BaseETL[dict[str, Any], PortalAidModel]):
         return sort_aids(models)
 
     def _previous_first_seen(self) -> dict[str, date]:
-        """``first_seen_date`` of the records in the file consumers read, keyed by id; empty when it cannot be read."""
-        try:
-            payload = json.loads(self.latest_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        """``first_seen_date`` of the records in the file consumers read, keyed by id; empty before the first run.
+
+        A file that is there and cannot be read whole ends the reading with ``ETLError`` (T-496): the run writes that
+        file again, and an aid taken as never seen before would be dated as first seen today, for good. Only the shape
+        the ETL writes is read, its records under ``items``. One line at ERROR names the file and says how it could not
+        be read. Until 2026-12-09 such a file gave an empty map, silently.
+
+        Raises:
+            ETLError: The file is there and cannot be read whole.
+        """
+        payload = read_previous(self.latest_file, what="file of records", shape=dict, each=dict, under="items", logger=self.logger, etl_name=self.name, phase="transform")
+        if payload is None:
             return {}
-        items = payload.get("items") if isinstance(payload, dict) else payload
         seen: dict[str, date] = {}
-        for item in items if isinstance(items, list) else []:
-            day = parse_bdns_date(item.get("first_seen_date")) if isinstance(item, dict) and item.get("id") else None
+        for item in payload["items"]:
+            day = parse_bdns_date(item.get("first_seen_date")) if item.get("id") else None
             if day:
                 seen[str(item["id"])] = day
         return seen

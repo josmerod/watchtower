@@ -29,6 +29,7 @@ from src.etl.games import games_tracker_common as common
 from src.etl.previous_file import ENDS_HERE
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
+from src.models.spanish_public_aid import AidTerritory
 
 CUT = b'[{"id": "kept", "title": "Kept from the run bef'  # cut where a run died while writing: not JSON
 NOT_TEXT = b"\x1f\x8b\x08\x00" + bytes(20)  # the head of a compressed file: not UTF-8 text
@@ -55,9 +56,11 @@ def what_the_decoder_refuses(data: bytes) -> str:
     return str(caught.value)
 
 
-def a_stray_record(shape: str, each: str) -> bytes:
+def a_stray_record(shape: str, each: str, under: str | None = None) -> bytes:
     """A file of the right kind at the top, with one record of another kind: a list holding a string among its records, a map
-    of records holding a string, a map of stamps holding a list."""
+    of records holding a string, a map of stamps holding a list. Under ``under`` when the file keeps its records under a key."""
+    if under is not None:
+        return json.dumps({"metadata": {}, under: [{"id": "kept"}, "a string of another kind"]}).encode("utf-8")
     if shape == "list":
         return b'[{"id": "kept"}, "a string of another kind"]'
     if each == "dict":
@@ -72,7 +75,8 @@ class Reader(NamedTuple):
     ``logger`` the name under which the ETL speaks; ``what`` the words of the line for a file of another shape;
     ``shape`` ``"list"`` or ``"dict"``; ``each`` ``"dict"`` or ``"str"``, the class of every record, or None when they are
     of more than one kind; ``context`` what the error carries besides its message; ``empty`` what a missing file gives,
-    or None when the reading is not a pure reader (the first run of that ETL is proven by its own tests).
+    or None when the reading is not a pure reader (the first run of that ETL is proven by its own tests); ``under`` the key
+    the file keeps its records under, when it does; ``which`` the name of the file in its line, when the ETL reads several.
     """
 
     id: str
@@ -84,6 +88,8 @@ class Reader(NamedTuple):
     each: str | None
     context: dict[str, str]
     empty: Any
+    under: str | None = None
+    which: str | None = None
 
 
 @pytest.fixture(autouse=True)
@@ -223,6 +229,47 @@ def selfhosted(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     return Reader("selfhosted", lambda: module.keep_missing_feeds([], {"A feed": "down"}), latest, module.logger.name, "list of entries", "list", "dict", {}, None)
 
 
+# --- the first sightings, the map of models and the records of a portal: every file here is written again by the same run ---#
+
+
+FIRST_SEEN = {  # the id of the row: the module whose load_first_seen keeps the first sighting of an item
+    "trendshift-first-seen": "src.etl.github.trendshift_etl",
+    "skills-first-seen": "src.etl.skills_mcp.common",
+    "stl-first-seen": "src.etl.stl.common",
+}
+
+
+def first_seen(root: Path, monkeypatch: pytest.MonkeyPatch, id: str) -> Reader:
+    """The first sighting of an item, read from the file of every ranking before the first is rewritten: a pure reader over the paths it
+    is given. The ETL reads several files, so its line names the one that could not be read."""
+    module = importlib.import_module(FIRST_SEEN[id])
+    path = root / "one_latest.json"
+    return Reader(id, lambda: module.load_first_seen([path]), path, module.logger.name, "list of records", "list", "dict", {}, {}, which=path.name)
+
+
+def openrouter_seen_map(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The first sighting of a model, kept from the map the run writes again after its snapshot: the reading takes no path, so its folder is the root."""
+    module = importlib.import_module("src.etl.benchmarks.openrouter_models_etl")
+    monkeypatch.setattr(module, "get_data_dir", lambda: root)
+    path = root / module.SEEN_MAP_FILE
+    return Reader("openrouter-seen-map", module.load_seen_map, path, module.logger.name, "map of models", "dict", "str", {}, {})
+
+
+def spanish_public_aid(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The day a record was first seen is kept from the file the consumers read, which holds its records under ``items``: the base of the
+    eight portals reads it in ``transform``, before anything is written."""
+    module = importlib.import_module("src.etl.spanish_public_aid._portal_base")
+
+    class OnePortal(module.PortalAidETL):
+        portal, file_stem, territory, source_name = "one", "spanish_public_aid_one", AidTerritory.ESPANA, "One portal"
+
+        def extract(self) -> list[dict[str, Any]]:
+            return []
+
+    etl = OnePortal()
+    return Reader("spanish-public-aid", etl._previous_first_seen, etl.latest_file, etl.logger.name, "file of records", "dict", "dict", {"etl_name": etl.name, "phase": "transform"}, {}, under="items")
+
+
 BUILDERS: dict[str, Callable[..., Reader]] = {
     "pluralsight": pluralsight,
     "gumroad": gumroad,
@@ -244,11 +291,22 @@ BUILDERS: dict[str, Callable[..., Reader]] = {
     "package-registry": package_registry,
     "podcasts": podcasts,
     "selfhosted": selfhosted,
+    "trendshift-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "trendshift-first-seen"),
+    "skills-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "skills-first-seen"),
+    "stl-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "stl-first-seen"),
+    "openrouter-seen-map": openrouter_seen_map,
+    "spanish-public-aid": spanish_public_aid,
 }
 
 
 def build(name: str, root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     return BUILDERS[name](root, monkeypatch)
+
+
+def the_reason(reader: Reader, how: str) -> str:
+    """The line of the day: the file, named when the ETL reads several, and how it could not be read."""
+    which = f" ({reader.which})" if reader.which else ""
+    return f"The file of the run before{which} could not be read whole ({how}): {ENDS_HERE}"
 
 
 def said(caplog: pytest.LogCaptureFixture, logger: str) -> list[tuple[int, str]]:
@@ -265,14 +323,14 @@ def test_a_file_of_the_run_before_that_cannot_be_read_whole_ends_its_reading_wit
     if way == "record" and reader.each is None:  # the records are of more than one kind, or the ETL refuses its own: no class to hold them to
         pytest.skip("no class given for the records")
     reader.path.parent.mkdir(parents=True, exist_ok=True)
-    held = {"cut": CUT, "not-text": NOT_TEXT, "shape": HELD[reader.shape], "record": a_stray_record(reader.shape, reader.each)}[way]
+    held = {"cut": CUT, "not-text": NOT_TEXT, "shape": HELD[reader.shape], "record": a_stray_record(reader.shape, reader.each, reader.under)}[way]
     reader.path.write_bytes(held)
     before = sorted(entry.name for entry in reader.path.parent.iterdir())
 
     with caplog.at_level(logging.WARNING, logger=reader.logger), pytest.raises(ETLError) as caught:
         reader.read()
 
-    reason = f"The file of the run before could not be read whole ({how(reader.what)}): {ENDS_HERE}"
+    reason = the_reason(reader, how(reader.what))
     assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == reader.context
     assert isinstance(caught.value.__cause__, (ValueError, OSError))
     assert said(caplog, reader.logger) == [(logging.ERROR, reason)]
@@ -294,7 +352,7 @@ def test_a_file_of_the_run_before_that_cannot_be_opened_ends_its_reading_the_sam
     with caplog.at_level(logging.WARNING, logger=reader.logger), pytest.raises(ETLError) as caught:
         reader.read()
 
-    reason = f"The file of the run before could not be read whole (PermissionError: denied): {ENDS_HERE}"
+    reason = the_reason(reader, "PermissionError: denied")
     assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == reader.context
     assert said(caplog, reader.logger) == [(logging.ERROR, reason)]
 

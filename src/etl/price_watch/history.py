@@ -4,6 +4,10 @@ A file is JSON lines: one line per reading, ``{"date", "platform", "price", "cur
 happened. A platform gets a line a day, and a second one only when a later reading of the same day is lower — so
 the file is the lowest price per day the brief asks for, plus the dips inside a day. A product that leaves the
 list keeps its file: the history is never rewritten or deleted.
+
+A history that is there and cannot be read whole ends the reading with ``ETLError`` (T-496): taken as empty, it
+makes the lowest price of the brief the price of today. A damaged line is another thing, and is skipped with a
+warning.
 """
 
 from __future__ import annotations
@@ -12,20 +16,31 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.etl.previous_file import unreadable
 from src.etl.price_watch.common import logger
 
 REQUIRED = ("date", "platform", "price")
 
 
 def read_history(path: Path) -> list[dict[str, Any]]:
-    """The readings of ``path``, in order; a missing file or a damaged line is skipped with a warning."""
+    """The readings of ``path``, in order; a missing file is a product never read.
+
+    A file that is there and cannot be read whole ends the reading with ``ETLError`` (T-496): a history taken as empty
+    makes the lowest price of the brief the price of today, and nothing else holds it. One line at ERROR names the file
+    and says how it could not be read. Until 2026-12-09 such a file was taken as empty, with a warning.
+
+    A damaged line is not that. The file is appended to and never rewritten, and a line a run that died left half
+    written loses nothing else: it is skipped with a warning.
+
+    Raises:
+        ETLError: The file is there and cannot be read whole.
+    """
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return []
-    except OSError as exc:
-        logger.warning(f"History {path.name} could not be read ({type(exc).__name__}): taken as empty")
-        return []
+    except (OSError, ValueError) as exc:  # not text, or cannot be opened
+        raise unreadable(exc, logger, which=path.name) from exc
     readings: list[dict[str, Any]] = []
     for number, line in enumerate(text.splitlines(), start=1):
         line = line.strip()
@@ -49,6 +64,9 @@ def append_reading(path: Path, reading: dict[str, Any]) -> bool:
 
     Returns:
         Whether a line was written.
+
+    Raises:
+        ETLError: The history is there and cannot be read whole (``read_history``). Nothing is appended.
     """
     same_day = [row for row in read_history(path) if row.get("platform") == reading.get("platform") and row.get("date") == reading.get("date")]
     if same_day and min(float(row["price"]) for row in same_day) <= float(reading["price"]):

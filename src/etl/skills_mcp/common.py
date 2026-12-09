@@ -22,7 +22,6 @@ Output:
     data/skills_mcp/<stem>_latest.json (+ a timestamped snapshot per run)
 """
 
-import json
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -34,6 +33,7 @@ import requests
 from pydantic import BaseModel
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -170,24 +170,22 @@ def first_seen_key(url: Any, title: Any = None) -> str:
 def load_first_seen(paths: Iterable[Path]) -> dict[str, datetime]:
     """``first_seen_key(url, title) -> first_seen`` read from previous files.
 
-    An item on several files keeps its oldest sighting. A missing file contributes nothing. A broken one
-    contributes nothing either, with a warning: its items are then dated as detected now.
+    An item on several files keeps its oldest sighting. A missing file contributes nothing: the first run of that ranking.
+
+    A file that is there and cannot be read whole ends the reading with ``ETLError``, before any ranking is asked and before any file is
+    written again (T-496): every file it reads is written again by the same run, and a sighting is nowhere else. One line at ERROR names the
+    file and says how it could not be read. Until 2026-12-09 such a file contributed nothing, with a warning, and its items were dated as
+    detected now.
+
+    Raises:
+        ETLError: A file is there and cannot be read whole.
     """
     stamps: dict[str, datetime] = {}
     for path in paths:
-        if not path.exists():
-            continue
-        try:
-            previous = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            logger.warning(f"Could not read {path.name} to keep the first-seen dates ({exc})")
-            continue
-        if not isinstance(previous, list):
-            logger.warning(f"{path.name} is not a list of records: its first-seen dates are not kept")
+        previous = read_previous(path, what="list of records", shape=list, each=dict, logger=logger, which=path.name)
+        if previous is None:
             continue
         for record in previous:
-            if not isinstance(record, dict):
-                continue
             key, stamp = first_seen_key(record.get("url"), record.get("title")), datetime_or_none(record.get("first_seen"))
             if not key.endswith("#") and stamp:
                 stamps[key] = min(stamps.get(key, stamp), stamp)
@@ -266,6 +264,9 @@ def run_rankings(rankings: tuple[Ranking, ...], *, source: str, now: datetime | 
     Returns:
         Records written per ranking (keyed by file stem). A 0 means the source gave nothing usable, and the
         previous file was left in place.
+
+    Raises:
+        ETLError: When a previous file cannot be read whole (``load_first_seen``). No ranking was asked and nothing was saved.
     """
     folder = data_dir(output_dir)
     snapshot_at = now or datetime.now(UTC)

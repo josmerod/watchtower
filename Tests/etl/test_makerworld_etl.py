@@ -21,8 +21,11 @@ import requests
 from playwright.sync_api import Error as PlaywrightError
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.previous_file import ENDS_HERE
 from src.etl.stl import common
 from src.etl.stl import makerworld_etl as etl
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 LISTINGS = ("popular", "newest")
@@ -190,6 +193,16 @@ def _latest(tmp_path: Path, listing: str) -> Path:
 
 
 READ_NOTHING = "MakerWorld ETL read nothing: "
+CUT = b'[{"url": "https://makerworld.com/en/models/1-kept", "first_seen": "2026-11-3'  # cut where a run died while writing: not JSON
+HOW_IT_IS_READ = "The file of the run before (makerworld_newest_latest.json) could not be read whole (JSONDecodeError: "  # the line of the day, without what the decoder says
+OLD_FILE = '[{"url": "https://makerworld.com/en/models/0-kept", "first_seen": "2026-11-30T06:00:00Z"}]'  # what a previous ``_latest`` file holds: records, as the ETL writes them
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
 
 
 def _tree(folder: Path) -> dict[str, bytes]:
@@ -198,10 +211,10 @@ def _tree(folder: Path) -> dict[str, bytes]:
 
 
 def _previous_listings(folder: Path) -> None:
-    """A previous ``_latest`` file per listing, as a run that read nothing must leave them."""
+    """A previous ``_latest`` file per listing, as a run that read nothing must leave them: records, as the ETL writes them."""
     folder.mkdir(parents=True, exist_ok=True)
     for listing in LISTINGS:
-        _latest(folder, listing).write_text(f"[the previous {listing} listing]", encoding="utf-8")
+        _latest(folder, listing).write_text(OLD_FILE, encoding="utf-8")
 
 
 @pytest.fixture(autouse=True)
@@ -491,6 +504,27 @@ class TestBuildRecords:
 
 
 class TestRun:
+    def test_a_previous_file_that_cannot_be_read_ends_the_run_before_any_page_is_opened(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """The first sightings are nowhere else once the files are written again: a run that cannot read one of them ends there, through the wrapper of
+        ``main()``, opens no page, asks no detail and writes nothing (T-496)."""
+        browser = _fake_browser(monkeypatch, _listing_page("popular"), _listing_page("newest"))
+        calls = _serve_details(monkeypatch)
+        monkeypatch.setattr(common, "get_project_root", lambda: str(tmp_path))
+        cut = tmp_path / "data" / "stl" / "makerworld_newest_latest.json"
+        cut.parent.mkdir(parents=True)
+        cut.write_bytes(CUT)
+        before = _tree(tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger=common.logger.name), pytest.raises(ETLError) as caught:
+            etl.main()
+
+        reason = f"{HOW_IT_IS_READ}{_what_the_decoder_says(CUT.decode('utf-8'))}): {ENDS_HERE}"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        loud = [(record.levelno, record.name, record.getMessage()) for record in caplog.records if record.levelno >= logging.WARNING]
+        assert loud == [(logging.ERROR, common.logger.name, reason), (logging.ERROR, etl.logger.name, f"MakerWorld ETL failed: ETLError: {reason}")]
+        assert browser.contexts == [] and calls == []
+        assert _tree(tmp_path) == before
+
     def test_reads_both_listings_and_their_details_and_saves_the_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _no_polite_wait: list[float]):
         _fake_browser(monkeypatch, _listing_page("popular"), _listing_page("newest"))
         calls = _serve_details(monkeypatch)
@@ -529,12 +563,12 @@ class TestRun:
     def test_a_refused_listing_leaves_its_file_as_it_was(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         _fake_browser(monkeypatch, _listing_page("popular"), _FakePage(status=403, title="Attention Required! | Cloudflare"))
         _serve_details(monkeypatch)
-        _latest(tmp_path, "newest").write_text("[the previous newest listing]", encoding="utf-8")
+        _latest(tmp_path, "newest").write_text(OLD_FILE, encoding="utf-8")
 
         written = etl.run(now=SNAPSHOT, output_dir=tmp_path)
 
         assert written == {"popular": 6, "newest": 0}
-        assert _latest(tmp_path, "newest").read_text(encoding="utf-8") == "[the previous newest listing]"
+        assert _latest(tmp_path, "newest").read_text(encoding="utf-8") == OLD_FILE
         assert sorted(path.name for path in tmp_path.iterdir()) == ["makerworld_newest_latest.json", "makerworld_popular_20261201_060000.json", "makerworld_popular_latest.json"]
 
     def test_a_refused_detail_pass_still_stores_the_listings_without_summaries(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -551,10 +585,10 @@ class TestRun:
             design["nsfw"] = True
         _fake_browser(monkeypatch, _FakePage(next_data=json.dumps(payload)), _listing_page("newest"))
         _serve_details(monkeypatch)
-        _latest(tmp_path, "popular").write_text("[the previous popular listing]", encoding="utf-8")
+        _latest(tmp_path, "popular").write_text(OLD_FILE, encoding="utf-8")
 
         assert etl.run(now=SNAPSHOT, output_dir=tmp_path) == {"popular": 0, "newest": 6}
-        assert _latest(tmp_path, "popular").read_text(encoding="utf-8") == "[the previous popular listing]"
+        assert _latest(tmp_path, "popular").read_text(encoding="utf-8") == OLD_FILE
 
     def test_a_refused_page_on_every_listing_fails_the_run_and_keeps_the_previous_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
         """Every listing refused: nothing is written, no detail is asked, and the run ends with an error, not with exit 0."""
