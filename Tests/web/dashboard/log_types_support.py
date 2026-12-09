@@ -101,11 +101,13 @@ class Unreadable:
 
 class Unwritable:
     """A file that is there and reads whole (an empty object), whose folder can be made and that cannot be written:
-    ``write_text`` raises the failure. A writer that reads its file before it writes it finds a sound one."""
+    the temporary sibling a writer puts beside it first fails with the same fault. A writer that reads its file
+    before it writes it finds a sound one."""
 
     def __init__(self, error: BaseException) -> None:
         self._error = error
         self.parent = SimpleNamespace(mkdir=lambda *args, **kwargs: None)
+        self.name = "unwritable.json"
 
     def exists(self) -> bool:
         return True
@@ -115,6 +117,22 @@ class Unwritable:
 
     def write_text(self, *args: Any, **kwargs: Any) -> int:
         raise self._error
+
+    def with_name(self, name: str) -> "UnwritableTemp":
+        return UnwritableTemp(self._error)
+
+
+class UnwritableTemp:
+    """The temporary sibling of an ``Unwritable`` file: its write fails, and the sweep may ask it to go."""
+
+    def __init__(self, error: BaseException) -> None:
+        self._error = error
+
+    def write_text(self, *args: Any, **kwargs: Any) -> int:
+        raise self._error
+
+    def unlink(self, *args: Any, **kwargs: Any) -> None:
+        return None
 
 
 

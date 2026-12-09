@@ -6,6 +6,7 @@ under ``data/`` until T-337, where a deploy could not update it) and ``data/shor
 custom shortcuts happens without restarting the server.
 """
 
+import contextlib
 import json
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from dash import ALL, Input, Output, State, dcc, html
 # Import repository pattern (NEW)
 from src.exceptions.base import error_frames, error_text
 from src.repositories import BaseRepository
+from src.utils.file_system import replace_file
 from src.utils.logging import get_logger
 
 # Import shared utilities
@@ -107,17 +109,27 @@ def _custom_file_is_sound() -> bool:
 
 
 def _persist_custom(data: dict[str, list[dict[str, Any]]]) -> bool:
-    """Write custom_shortcuts.json and drop the repository cache; False when nothing was written."""
+    """Write custom_shortcuts.json and drop the repository cache; False when nothing was written.
+
+    The text goes to a temporary sibling first and ``replace_file`` then moves it over the real file (T-504):
+    ``os.replace`` is atomic, so a process dying mid-write cannot tear the file and make the next save refuse
+    what this one broke. A failed move leaves the previous bytes whole, sweeps the temporary file away, and
+    answers False.
+    """
     if not _custom_file_is_sound():
         return False
+    temporary = CUSTOM_SHORTCUTS_PATH.with_name(f"{CUSTOM_SHORTCUTS_PATH.name}.tmp")
     try:
         CUSTOM_SHORTCUTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CUSTOM_SHORTCUTS_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        custom_shortcuts_repo.clear_cache()
-        return True
+        temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        replace_file(temporary, CUSTOM_SHORTCUTS_PATH)
     except OSError as e:
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
         logger.error(f"Could not write custom shortcuts: {error_text(e)}")
         return False
+    custom_shortcuts_repo.clear_cache()
+    return True
 
 
 def _normalize_url(url: str) -> str | None:
