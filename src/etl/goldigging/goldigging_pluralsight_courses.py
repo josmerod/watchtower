@@ -1,25 +1,34 @@
-"""ETL for extracting latest courses from Pluralsight.
+"""ETL for extracting the latest courses from Pluralsight.
 
-What the reading keeps (T-477): nothing while its pages load. A page that could not be read, by an error of its reading or by a wait
-for its course links that ran out with no course to read after it, keeps its HTML as evidence under
-``data/pluralsight_courses/output/debug_page_failed_playwright.html``, which the next page that fails overwrites, and one line at
-WARNING names the file by its path from the root of the project. What is said per page and per course goes out at DEBUG; the address
-of each page and the count of the run stay at INFO.
+What the reading reads (T-511): the search layer of the catalog itself. Until 2026-12-09 the reading drove a browser over the catalog
+page ``/browse?sort=new&page=N`` and waited for its course links; on the catalog of that day the page answers no course link at all
+(measured in production and from here: some two hundred anchors of marketing, none under ``/courses/``, and the courses' links only
+as seven unrendered ``href="/${hit.url}"`` templates), and no link renders for a headless browser in thirty seconds of polling: the
+catalog moved its course links client-side, into the search layer its own page renders its grid from. The static HTML of the page
+names that layer: one index of the catalog, with one replica per sort, ``prod_pluralsight_pages_sortdate_desc`` for the newest
+first, as the page's own ``?sort=new`` shows it. The reading asks the layer for the page's own query with the plain client — the
+replica, the page's own filter of the four kinds of content of the catalog, twenty hits a page, the page counted as the page counts
+it, from zero — and keeps the hits whose path is a course's, as the reading of the pages kept the links under ``/courses/`` and
+nothing else.
 
-What a page is waited for (T-492): its course links, attached, with one budget. Until 2026-12-08 the reading paused five seconds
-after the navigation and then waited ten more for the first match, in the order of the document, of a list of four selectors to be
-visible. On the catalog that first match was a ``div`` inside a menu of the header that the page keeps hidden, so the wait ran out on
-every page with a line that said no selector had been found, while the ten course links were there and visible.
+What an ask carries (T-492's successor): one budget, of thirty seconds, measured from the layer's own answers — it answered in about
+half a second — and no pause before the first ask. The pause of courtesy is made between two pages, as before.
+
+What the reading keeps (T-477): nothing. A page whose ask or whose answer failed keeps nothing, because an ask of the layer has no
+page to keep: until 2026-12-09 the HTML of a page that could not be read was kept as evidence under
+``data/pluralsight_courses/output/debug_page_failed_playwright.html``, and the last page that failed still keeps there what it said
+that day. What a page costs is said at ERROR, by the class of what failed — the message of the client names the address that was
+asked for, and the query of the layer carries the site's public search key, so no line quotes it — and the next page is asked. What
+is said per page and per hit goes out at DEBUG; the page number of each ask and the count of the run stay at INFO.
 """
 
-import asyncio
 import random
 import re
+import time
 from datetime import datetime
-from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-from bs4 import BeautifulSoup, Tag
+import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
@@ -29,16 +38,25 @@ from src.models.course import PluralsightCourseModel
 from src.utils.datetime_utils import sortable_date, utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
 
-# Where the HTML of a page that could not be read is kept, as evidence (T-477): its path from the root of the project, as the base
-# class lays the folders of an ETL out (data/<name>/output/)
-KEPT_PAGE = Path("data") / "pluralsight_courses" / "output" / "debug_page_failed_playwright.html"
+# The search layer the catalog renders its grid from (T-511): the static HTML of the page names the application, the index and one
+# replica per sort, and it is the replica of the newest first that the page's own ``?sort=new`` shows. The search key is the site's
+# public one, the same every visitor's browser builds its own asks with (it answers for search alone).
+SEARCH_HOST = "https://kc0zleg4tr-dsn.algolia.net"
+ALGOLIA_APPLICATION_ID = "KC0ZLEG4TR"
+SEARCH_KEY = "f56f846caa0755a0efe616c4cec624aa"  # The site's public search-only key, as its own page carries it in the HTML and in every ask of its visitors # pragma: allowlist secret
+ALGOLIA_AGENT = "Watchtower"  # what this reading calls itself in the asks, as the layer's protocol asks the client to say
+SEARCH_INDEX = "prod_pluralsight_pages_sortdate_desc"
+SEARCH_FILTER = 'pageType:COURSE OR pageType:LAB OR pageType:"LEARNING PATH" OR pageType:"CERTIFICATION PATH"'  # the page's own filter: the four kinds of content its grid holds
+HITS_PER_PAGE = 20  # what the page itself asks of the layer, a page of its grid
 
-# What the reading of a page waits for before it reads the page, and the selector it takes its elements from (T-492): the links of
-# the courses, the first of the list it asks for. On the catalog of 2026-12-08 it was the only selector of the list that matched
-# (ten links, in a live reading and in the page the old code saved); the wait used to ask for a list whose first match in the order
-# of the document was a ``div`` inside a menu of the header that the page keeps hidden, and so ran out on every page.
-COURSE_LINKS = 'a[href*="/courses/"]'
-WAIT_FOR_COURSES_MS = 15000
+# What the reading asks the layer to say of every hit: the fields the record of a course is built from (T-511)
+HIT_FIELDS = ["title", "path", "pageType", "sortDate", "learnAuthors", "learnDuration", "learnLevel"]
+
+# The budget of one ask of the layer (T-492's successor): the layer answered in about half a second in the reading of 2026-12-09,
+# and the navigation of the old reading allowed a page a minute. One ask may take thirty seconds.
+ASK_TIMEOUT_S = 30
+
+COURSE_PATH = "/courses/"  # what the reading keeps of a page's hits: the courses (the paths, labs and certifications of the filter are not read)
 
 
 class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
@@ -53,296 +71,167 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
         )
         self.max_pages = max_pages
         self.base_url = "https://www.pluralsight.com"
-        self.browse_url = f"{self.base_url}/browse"
 
     def extract(self) -> list[dict]:
-        """Extract course data from Pluralsight browse pages."""
-        # Use asyncio to run the async scraping method
-        return asyncio.run(self._extract_async())
+        """Extract course data from the search layer of the catalog, one page of the newest at a time.
 
-    async def _extract_async(self) -> list[dict]:
-        """Async extraction using Playwright for JavaScript rendering."""
-        try:
-            from playwright.async_api import async_playwright
-        except ImportError:
-            self.logger.error("Playwright not installed. Run: pip install playwright")
-            raise
+        A page whose ask or whose answer fails costs that page alone (T-477): one line at ERROR says the class of what
+        failed, and the next page is asked. A run that could not read any page answers an empty list, as an empty run
+        always did.
+        """
+        courses: list[dict] = []
 
-        courses = []
+        for page_num in range(1, self.max_pages + 1):
+            self.logger.debug(f"Extracting from page {page_num}")
 
-        try:
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(
-                    headless=True,
-                    args=["--disable-blink-features=AutomationControlled"],
-                )
-                context = await browser.new_context(
-                    viewport={"width": 1920, "height": 1080},
-                    user_agent=SCRAPER_DEFAULT_USER_AGENT,
-                )
-                page = await context.new_page()
+            try:
+                hits = self._ask_for_hits(page_num)
+                courses.extend(self._courses_from(hits, page_num))
 
-                for page_num in range(1, self.max_pages + 1):
-                    self.logger.debug(f"Extracting from page {page_num}")
+                # Rate limiting, between two pages and after none (T-492's successor: no pause before the first ask)
+                if page_num < self.max_pages:
+                    time.sleep(random.uniform(2, 4))
 
-                    try:
-                        page_courses = await self._extract_page_async(page, page_num)
-                        courses.extend(page_courses)
-
-                        # Rate limiting
-                        await asyncio.sleep(random.uniform(2, 4))
-
-                    except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                        # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
-                        self.logger.error(f"Error extracting page {page_num}: {error_text(e)}")
-                        continue
-
-                await browser.close()
-
-        except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            self.logger.error(f"Error in async extraction: {error_text(e)}")
+            except Exception as e:  # broad by design: a page of an external search layer (unpredictable answers and shapes)
+                # The class of the error, and what error_text keeps of its message: the message of the client names the address that was
+                # asked for, and the query of the layer carries the site's public search key (T-410)
+                self.logger.error(f"Error extracting page {page_num}: {error_text(e)}")
+                continue
 
         self.logger.info(f"Extracted {len(courses)} courses total")
         return courses
 
-    async def _extract_page_async(self, page, page_num: int) -> list[dict]:
-        """Extract courses from a single page using Playwright."""
-        url = f"{self.browse_url}?sort=new&page={page_num}"
-        # What the wait for the course links catches (T-477): the class of every error of the browser, ``Error``, and under it the one
-        # of a wait that ran out, ``TimeoutError``. It used to catch anything, a task cancelled or an interrupt included.
-        from playwright.async_api import Error as PlaywrightError
-        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+    def _ask_for_hits(self, page_num: int) -> list[dict]:
+        """One page of the catalog, as its search layer answers the page's own query (T-511).
 
-        try:
-            self.logger.info(f"Navigating to: {url}")
-            await page.goto(url, timeout=60000)
+        The ask is the one the page of the catalog builds for ``?sort=new&page=N``, with the plain client: the replica
+        of the index that holds the newest first, the page's own filter of its four kinds of content, twenty hits, and
+        the page counted as the layer counts it, from zero. The query of the address carries the site's public search
+        key, as every ask of every visitor's browser carries it, and one ask may take the budget of ``ASK_TIMEOUT_S``.
 
-            # Wait for the course links to be attached, with one budget and no pause of courtesy (T-492). The links are what the
-            # reading reads below, so the page is not read before they are there; and what the wait asks for is asked attached,
-            # not visible: whether the first of them is shown says nothing of the rest. The words of the wait that ran out say that
-            # the page is read anyway, because it is: one that gives its courses after the wait was read, and keeps nothing (T-449).
-            the_wait_ran_out = False
+        Args:
+            page_num: The number of the page, as this reading counts the pages, from one.
+
+        Returns:
+            The hits of the page, in the order the layer answered them.
+
+        Raises:
+            requests.RequestException: The ask failed, or the status of the answer is no answer of the layer.
+            ValueError: The answer is no JSON, or holds no results under the one index asked for.
+        """
+        self.logger.info(f"Asking the search layer for page {page_num}")
+        answer = requests.post(
+            f"{SEARCH_HOST}/1/indexes/*/queries",
+            params={"x-algolia-application-id": ALGOLIA_APPLICATION_ID, "x-algolia-api-key": SEARCH_KEY, "x-algolia-agent": ALGOLIA_AGENT},
+            json={"requests": [self._the_page_query(page_num)]},
+            headers={"User-Agent": SCRAPER_DEFAULT_USER_AGENT, "Content-Type": "text/plain"},
+            timeout=ASK_TIMEOUT_S,
+        )
+        answer.raise_for_status()
+        results = answer.json().get("results") or []
+        if not results:
+            raise ValueError(f"the answer of page {page_num} holds no results")
+        hits = results[0].get("hits") or []
+        self.logger.debug(f"Found {len(hits)} hits on page {page_num}")
+        return list(hits)
+
+    def _the_page_query(self, page_num: int) -> dict[str, Any]:
+        """The query of one page, as the page of the catalog builds it for ``?sort=new&page=N`` (T-511)."""
+        return {
+            "indexName": SEARCH_INDEX,
+            "attributesToRetrieve": list(HIT_FIELDS),
+            "filters": SEARCH_FILTER,
+            "hitsPerPage": HITS_PER_PAGE,
+            "page": page_num - 1,
+            "query": "",
+        }
+
+    def _courses_from(self, hits: list[dict], page_num: int) -> list[dict]:
+        """The courses of one page's hits, read one by one (T-511).
+
+        The filter of the ask is the page's own, and it answers the four kinds of content of the catalog: a hit whose
+        path is no course's gives no course, and a hit whose fields raise out of the reading of the course costs itself
+        alone, said at DEBUG by the class, as an element that failed always did.
+
+        Args:
+            hits: The hits of the page, as the layer answered them.
+            page_num: The number of the page, as this reading counts the pages, from one.
+
+        Returns:
+            The raw courses of the page, in the order of its hits.
+        """
+        courses: list[dict] = []
+
+        for i, hit in enumerate(hits):
             try:
-                await page.wait_for_selector(COURSE_LINKS, state="attached", timeout=WAIT_FOR_COURSES_MS)
-            except PlaywrightTimeoutError:
-                self.logger.warning(f"The course links of page {page_num} did not show in {WAIT_FOR_COURSES_MS // 1000} s: the page is read as it is")
-                the_wait_ran_out = True
-            except PlaywrightError as e:
-                self.logger.warning(f"The wait for the course links of page {page_num} ended with {error_text(e)}: the page is read as it is")
-                the_wait_ran_out = True
+                course = self._course_from_hit(hit)
+            except Exception as e:  # broad by design: a hit of an external search layer (unpredictable shapes)
+                self.logger.debug(f"Error reading hit {i + 1} of page {page_num}: {error_text(e)}")
+                continue
+            if course:
+                courses.append(course)
+                self.logger.debug(f"Successfully extracted course: {course.get('title', 'No title')}")
+            else:
+                self.logger.debug(f"Failed to extract course data from hit {i + 1}")
 
-            # Get page content and parse with BeautifulSoup
-            content = await page.content()
-            soup = BeautifulSoup(content, "html.parser")
-            courses = []
+        self.logger.debug(f"Found {len(courses)} courses on page {page_num}")
+        return courses
 
-            # Look for course cards with better selectors for modern Pluralsight
-            # (Playwright path appends dicts, BeautifulSoup fallback appends Tags; the
-            # consumer _extract_course_from_element duck-types both)
-            course_elements: list[dict[str, str] | Tag] = []
+    def _course_from_hit(self, hit: dict) -> dict | None:
+        """Extract course information from one hit of the search layer (T-511).
 
-            # Try multiple selectors that might match Pluralsight's structure. The course links come first (T-492): the wait above
-            # waited for them, and they are what the catalog gives.
-            selectors_to_try = [
-                COURSE_LINKS,  # Course URLs
-                'div[data-cy*="course"]',  # Data-cy attributes
-                ".course-card",  # Course card class
-                '[class*="course"]',  # Any class containing "course"
-                '[data-testid*="course"]',  # Test ID attributes
-                ".search-result",  # Search result items
-                '[class*="card"]',  # Generic cards
-            ]
+        The hit spells the fields the record keeps: the path of the course for its URL, its title, its authors for the
+        instructor, its duration and its level as the layer spells them. The reading keeps the courses alone, as the
+        reading of the pages kept the links under ``/courses/`` and nothing else.
 
-            for selector in selectors_to_try:
-                try:
-                    elements = await page.query_selector_all(selector)
-                    if elements:
-                        self.logger.debug(f"Found {len(elements)} elements with selector: {selector}")
-                        # Extract data directly from Playwright elements
-                        for element in elements[:20]:  # Limit to first 20
-                            # Get href and text content directly from Playwright element
-                            try:
-                                href = await element.get_attribute("href")
-                                text_content = await element.text_content()
-                                inner_text = await element.inner_text() if hasattr(element, "inner_text") else ""
+        Args:
+            hit: The hit of the layer, as the answer of a page holds it.
 
-                                if href and "/courses/" in href:
-                                    # Create a simple dict to pass to extraction
-                                    element_data = {
-                                        "href": href,
-                                        "text": text_content or inner_text or "",
-                                        "type": "playwright_element",
-                                    }
-                                    course_elements.append(element_data)
-                            except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-                                self.logger.debug(f"Error extracting from element: {error_text(e)}")
-                                continue
-                        break
-                except Exception as e:  # broad by design: Playwright selector strategy attempts on messy DOM
-                    self.logger.debug(f"Selector {selector} failed: {error_text(e)}")
-                    continue
-
-            # If no elements found with Playwright selectors, fall back to BeautifulSoup parsing
-            if not course_elements:
-                self.logger.info("No elements found with Playwright selectors, trying BeautifulSoup parsing")
-                # Try finding course links in the rendered HTML
-                all_links = soup.find_all("a", href=True)
-                # href is single-valued; cast only drops bs4's AttributeValueList union
-                course_links = [link for link in all_links if "/courses/" in cast("str", link.get("href", ""))]
-
-                if course_links:
-                    # list invariance: list[Tag] -> list[dict | Tag] needs the cast; the
-                    # consumer duck-types both element kinds anyway
-                    course_elements = cast("list[dict[str, str] | Tag]", course_links[:20])
-                    self.logger.debug(f"Found {len(course_elements)} course links via BeautifulSoup")
-
-            self.logger.debug(f"Found {len(course_elements)} course elements on page {page_num}")
-
-            # Extract course data from elements
-            for i, element in enumerate(course_elements):
-                self.logger.debug(f"Processing element {i + 1}/{len(course_elements)}")
-                course_data = self._extract_course_from_element(element)
-                if course_data:
-                    courses.append(course_data)
-                    self.logger.debug(f"Successfully extracted course: {course_data.get('title', 'No title')}")
-                else:
-                    self.logger.debug(f"Failed to extract course data from element {i + 1}")
-
-            if the_wait_ran_out and not courses:
-                # The page showed none of its course selectors in time, and it has no course to read either: the page could not be read, and its
-                # HTML is the evidence of what the site answered. A page that gave its courses after the wait ran out was read, and keeps nothing (T-449).
-                await self._keep_the_page(page, page_num)
-            return courses
-
-        except Exception as e:  # broad by design: Playwright scraping of external site (unpredictable page/DOM failures)
-            # The class of the error, and what error_text keeps of its message: the call log of the browser names the address that was asked for (T-410)
-            self.logger.error(f"Error extracting page {page_num}: {error_text(e)}")
-            # The page could not be read, and gives no course: its HTML is the evidence of what the site answered (T-477)
-            await self._keep_the_page(page, page_num)
-            return []
-
-    async def _keep_the_page(self, page: Any, page_num: int) -> None:
-        """Keep the HTML of a page that could not be read, as evidence (T-477).
-
-        Until T-477 the first page was written on every run, as ``debug_page_1_playwright.html``, with a line at INFO, and nothing read it.
-        The file is written now only for a page that could not be read, and the next page that fails overwrites it. One line at WARNING
-        names the page and the file by its path from the root of the project, never an address. When the HTML cannot be read or written,
-        one line says so instead: the evidence never decides how the run ends.
+        Returns:
+            The raw course, with the provider and the stamp of this reading, or None when the hit is no course's or
+            holds no course to read.
         """
         try:
-            (self.output_dir / KEPT_PAGE.name).write_text(await page.content(), encoding="utf-8")
-        except Exception as e:  # broad by design: no run is worth the evidence, and the error of the browser names the address that was asked for (T-410)
-            self.logger.warning(f"The HTML of page {page_num} could not be kept as evidence: {error_text(e)}")
-            return
-        self.logger.warning(f"Page {page_num} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
-
-    def _extract_course_from_element(self, element) -> dict | None:
-        """Extract course information from a course element."""
-        try:
-            course_data = {}
-
-            # Handle different element types
-            if isinstance(element, dict) and element.get("type") == "playwright_element":
-                # Playwright-extracted element
-                course_data["url"] = self._build_full_url(element.get("href", ""))
-                full_text = element.get("text", "").strip()
-                course_data["title"] = full_text
-
-                # Extract instructor from the full text
-                if " by " in full_text:
-                    parts = full_text.split(" by ")
-                    if len(parts) > 1:
-                        instructor_part = parts[1].split(" Libraries:")[0] if " Libraries:" in parts[1] else parts[1]
-                        instructor_part = instructor_part.split(" Core Tech")[0]  # Remove category info
-                        instructor_part = instructor_part.split(" Data ")[0]  # Remove data category
-                        course_data["instructor"] = instructor_part.strip()
-
-                self.logger.debug(f"Playwright element: {course_data['url'][:50]}, title: {course_data['title'][:50]}")
-
-            elif hasattr(element, "get") and hasattr(element, "get_text"):
-                # This is a BeautifulSoup element
-                if element.name == "a" and element.get("href"):
-                    # Direct link element
-                    course_data["url"] = self._build_full_url(element.get("href"))
-                    course_data["title"] = element.get_text(strip=True)
-                    self.logger.debug(f"Direct link: {course_data['url'][:50]}, title: {course_data['title'][:50]}")
-                else:
-                    # Container element - find course link and title
-                    link_element = element.find("a", href=lambda x: x and "/courses/" in str(x))
-                    if link_element:
-                        course_data["url"] = self._build_full_url(link_element.get("href"))
-
-                    # Try to find title in headers or in the link text
-                    title_element = element.find(["h1", "h2", "h3", "h4", "h5", "h6"])
-                    if title_element:
-                        course_data["title"] = title_element.get_text(strip=True)
-                    elif link_element:
-                        course_data["title"] = link_element.get_text(strip=True)
-
-                # Extract additional metadata for BeautifulSoup elements
-                if hasattr(element, "get_text"):
-                    all_text = element.get_text()
-                    text_parts = [part.strip() for part in all_text.split("\n") if part.strip()]
-
-                    # Look for instructor info
-                    for part in text_parts:
-                        if any(keyword in part.lower() for keyword in ["by ", "instructor", "author"]):
-                            course_data["instructor"] = part.replace("by ", "").replace("By ", "").strip()
-                            break
-
-                    # Look for duration
-                    for part in text_parts:
-                        if re.search(r"\d+h|\d+m|\d+ hours|\d+ minutes", part, re.I):
-                            course_data["duration"] = part.strip()
-                            break
-
-                    # Look for level
-                    for part in text_parts:
-                        if any(level in part.lower() for level in ["beginner", "intermediate", "advanced"]):
-                            course_data["level"] = part.strip()
-                            break
-
-            # Clean up title
-            if course_data.get("title"):
-                title = course_data["title"]
-                # Remove "Course" prefix if present
-                if title.startswith("Course "):
-                    title = title[7:]
-
-                # Try to extract just the course name (everything before "by" or "Libraries:")
-                if " by " in title:
-                    title = title.split(" by ")[0]
-                elif " Libraries:" in title:
-                    title = title.split(" Libraries:")[0]
-
-                # Clean up whitespace
-                course_data["title"] = " ".join(title.split()).strip()
-
-            # Basic validation
-            if not course_data.get("title") or not course_data.get("url"):
-                self.logger.debug(f"Missing title or URL: title={course_data.get('title')}, url={course_data.get('url')}")
+            path = str(hit.get("path") or "")
+            if COURSE_PATH not in path:
                 return None
 
-            # Skip if title is too short or seems invalid
-            if len(course_data["title"]) < 3:
-                self.logger.debug(f"Title too short: '{course_data['title']}'")
+            title = " ".join(str(hit.get("title") or "").split())
+            if not title:
+                self.logger.debug("Missing title or URL in hit")
                 return None
+            if len(title) < 3:
+                self.logger.debug(f"Title too short: '{title}'")
+                return None
+
+            course_data: dict[str, Any] = {
+                "title": title,
+                "url": self._build_full_url(path),
+                "provider": "Pluralsight",
+                # A stamp of ours, written with its zone (T-409); the model reads it into the clock of the models
+                "scraped_at": utc_stamp(utc_now()),
+            }
+
+            authors = hit.get("learnAuthors") or []
+            instructor = ", ".join(str(author) for author in authors).strip()
+            if instructor:
+                course_data["instructor"] = instructor
+            duration = str(hit.get("learnDuration") or "").strip()
+            if duration:
+                course_data["duration"] = duration
+            level = str(hit.get("learnLevel") or "").strip()
+            if level:
+                course_data["level"] = level
 
             # Extract course ID from URL
-            if course_data.get("url"):
-                course_id_match = re.search(r"/courses/([^/?]+)", course_data["url"])
-                if course_id_match:
-                    course_data["course_id"] = course_id_match.group(1)
-
-            # Set provider and timestamp
-            course_data["provider"] = "Pluralsight"
-            # A stamp of ours, written with its zone (T-409); the model reads it into the clock of the models
-            course_data["scraped_at"] = utc_stamp(utc_now())
+            course_id_match = re.search(r"/courses/([^/?]+)", course_data["url"])
+            if course_id_match:
+                course_data["course_id"] = course_id_match.group(1)
 
             return course_data
 
         except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
-            self.logger.warning(f"Error extracting course from element: {error_text(e)}")
+            self.logger.warning(f"Error extracting course from hit: {error_text(e)}")
             return None
 
     def _build_full_url(self, relative_url: str) -> str:

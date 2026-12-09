@@ -1,7 +1,8 @@
 """The Pluralsight courses ETL: the stamp it writes names its zone, and its merge and its order read a stamp as an instant (T-409).
 
-Nothing here opens a browser: no page is asked for. ``extract`` answers the raw courses that the extractor builds from an
-element, and the run goes on from there: the model, the merge with the file of the run before, the file, the order.
+Nothing here asks the network: the search layer is doubled, page by page. ``extract`` answers the raw courses that the reader
+builds from the hits of a page, and the run goes on from there: the model, the merge with the file of the run before, the
+file, the order.
 
 A course of the previous file that the run did not read again is written as it came, zone or not: this file keeps the stamps
 without a zone of those courses until they are read again.
@@ -10,32 +11,35 @@ A file of the run before that cannot be read whole ends the run with ``ETLError`
 reading itself is proven once for every ETL that keeps such a file, in ``Tests/etl/test_unreadable_previous_file.py``; here
 the run is read whole, through the base class.
 
-What the reading keeps and what it says per page (T-477): a browser made for these tests answers page by page, and the reading
-is the coroutine the ETL runs. A page that loads leaves nothing in the folder of the run, and what is said per page and per
-course is said at DEBUG; only a page that could not be read keeps its HTML, with one line at WARNING.
+What the reading reads (T-511): the search layer of the catalog itself. Until 2026-12-09 the reading drove a browser over the
+catalog page ``/browse?sort=new&page=N`` and waited for its course links; on the catalog of that day no course link is in the
+HTML the page answers (measured here and in production: two hundred anchors, none under ``/courses/``, the courses' links
+only as unrendered ``href="/${hit.url}"`` templates) and no link renders for a headless browser in thirty seconds of
+polling. The page's own static HTML names the search layer it renders its grid from, an index with one replica per sort;
+the reading asks that layer for the page's own query — the replica of the newest first, the page's own filter, twenty hits
+a page, the page counted as the page counts it — with the plain client, and keeps the hits whose path is a course's.
 
-What a page is waited for (T-492): its course links, attached, with one budget and no pause before it. The cause was read on the
-catalog on 2026-12-08: the old wait asked for the first match, in the order of the document, of a list of four selectors to be
-visible, and that one was a ``div`` inside a menu of the header that the page keeps hidden. A test pins what the reading asks of the
-page.
+What an ask carries (T-492's successor): one budget, measured — the layer answered in about half a second in the reading of
+2026-12-09 — and no pause before the first ask. A page whose ask or whose answer fails costs that page alone (T-477): one
+line at ERROR by the class of what failed, and the next page is asked. What is said per page and per hit is said at DEBUG;
+the page number of each ask and the count of the run stay at INFO; no line names the address of the layer, whose query
+carries the site's public search key.
 """
 
 import json
 import logging
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+import requests
 
 from src.config.settings import get_settings
+from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.goldigging import goldigging_pluralsight_courses as module
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.course import PluralsightCourseModel
-from Tests.conftest import run_coroutine
 from Tests.etl.clocks import madrid_clock, utc_clock
 
 FILE = Path("data") / "pluralsight_courses" / "output" / "pluralsight_courses.json"  # where the run writes, under the root of the settings
@@ -54,10 +58,25 @@ def _isolated_root(tmp_path, monkeypatch):
     monkeypatch.setattr(get_settings(), "project_root", str(tmp_path))
 
 
+def _hit(slug, title, **extra):
+    """A hit of the search layer that is a course, as the layer spells its fields."""
+    return {
+        "title": title,
+        "path": f"/courses/{slug}",
+        "pageType": "Course",
+        "sortDate": "1796768063",
+        "learnAuthors": ["Someone"],
+        "learnDuration": "1h 3m",
+        "learnLevel": "Intermediate",
+        "objectID": f"https://www.pluralsight.com/courses/{slug}",
+        **extra,
+    }
+
+
 def _raw(slug, title):
-    """A raw course as the extractor builds it from an element of a page."""
+    """A raw course as the reader builds it from a hit of the search layer."""
     etl = module.PluralsightETL(max_pages=1)
-    return etl._extract_course_from_element({"href": f"/courses/{slug}", "text": f"{title} by Someone Libraries: Python", "type": "playwright_element"})
+    return etl._course_from_hit(_hit(slug, title))
 
 
 def _etl_writing_under(tmp_path):
@@ -178,110 +197,75 @@ def test_a_course_without_a_stamp_is_the_oldest_and_takes_the_stamp_of_the_run_t
     assert [course["scraped_at"] for course in saved] == ["2026-12-06T18:05:00.000000", "2026-12-06T18:00:00+00:00"]
 
 
-# --- What the reading keeps, and what it says per page (T-477) ---#
+# --- What the reading asks of the search layer, and what it says per page (T-511, T-477) ---#
 
-KEPT_PAGE = "data/pluralsight_courses/output/debug_page_failed_playwright.html"  # as the line of a page that could not be read names the file
-KEPT_NAME = "debug_page_failed_playwright.html"
-COURSE_LINKS = 'a[href*="/courses/"]'  # what the reading waits for and takes its elements from (T-492): the one the double answers
-TIMED_OUT = PlaywrightError("Page.goto: Timeout 60000ms exceeded.")  # a page that does not load
-THE_WAIT_RAN_OUT = PlaywrightTimeoutError("Page.wait_for_selector: Timeout 15000ms exceeded.")  # the course links did not show in time
-RAN_OUT = "The course links of page 1 did not show in 15 s: the page is read as it is"  # what the reading says then
-THE_BROWSER_IS_GONE = PlaywrightError("Page.wait_for_selector: Target page, context or browser has been closed")  # a private subclass of Error, which the import of the package does not give
-GONE = PlaywrightError("Page.content: Target page, context or browser has been closed")  # the browser holds nothing
-A_PAGE = "<html><body>A page made for this file</body></html>"
-
-
-class _Element:
-    """An element the browser gave, as the reading reads it: by its link and its text."""
-
-    def __init__(self, slug: str, title: str) -> None:
-        self.href, self.text = f"/courses/{slug}", f"{title} by Someone Libraries: Python"
-
-    async def get_attribute(self, name: str) -> str | None:
-        return self.href if name == "href" else None
-
-    async def text_content(self) -> str:
-        return self.text
+ENDPOINT = f"{module.SEARCH_HOST}/1/indexes/*/queries"  # the one address the reading asks; its query carries the site's public search key
+THE_INDEX = module.SEARCH_INDEX  # the replica of the newest first, the one the page's own static HTML names for its ?sort=new
+THE_FILTER = module.SEARCH_FILTER  # the page's own filter: the four kinds of content of its catalog
+HITS_PER_PAGE = module.HITS_PER_PAGE  # twenty hits a page, as the page itself asks
+BUDGET = module.ASK_TIMEOUT_S  # the seconds one ask may take, measured from the layer's own answers
+OUT_OF_REACH = requests.exceptions.ConnectionError("the layer is out of reach")  # an ask nobody answered
+NOT_JSON = "not json made for this file"  # an answer the reader of JSON refuses
+NOT_FROM_JSON = "JSONDecodeError"  # what error_text keeps of it: the class of the client's own decoder, alone
+UNREACHABLE = "ConnectionError"  # what error_text keeps of an ask nobody answered
 
 
-class _Answer:
-    """What one page of the catalog answers: its elements, and what raises where. ``held`` is what the browser holds of it."""
+class _BadHit:
+    """A hit whose fields cannot be read: each of them raises."""
 
-    def __init__(self, elements: list[_Element] | None = None, navigation: Exception | None = None, wait: Exception | None = None, content_error: Exception | None = None, held: str = A_PAGE) -> None:
-        self.elements, self.navigation, self.wait, self.content_error, self.held = elements, navigation, wait, content_error, held
+    def __init__(self, mistake: Exception) -> None:
+        self.mistake = mistake
+
+    def get(self, key: str, default: object = None) -> object:
+        raise self.mistake
 
 
 class _Page:
-    """The page of the browser as the reading drives it: one object for the whole run, which answers each navigation as ``pages`` says, by the number in the address."""
+    """What one page of the catalog answers: its hits, or what fails, and where it fails."""
 
-    def __init__(self, pages: dict[int, _Answer]) -> None:
-        self.pages, self.current, self.visited = pages, _Answer(), []
-        self.waits: list[tuple[str, str, int | None]] = []  # what each wait asked for: its selector, its state and its budget
-        self.pauses: list[int] = []  # the pauses the reading made, in milliseconds
-        self.asked_for: list[str] = []  # the selectors the reading asked the page for, in order
-
-    async def goto(self, url: str, timeout: int | None = None) -> None:
-        found = re.search(r"page=(\d+)", url)
-        self.visited.append(int(found.group(1)) if found else 1)
-        self.current = self.pages.get(self.visited[-1], _Answer())
-        if self.current.navigation is not None:
-            raise self.current.navigation
-
-    async def wait_for_timeout(self, ms: int) -> None:
-        self.pauses.append(ms)
-
-    async def wait_for_selector(self, selector: str, timeout: int | None = None, state: str = "visible") -> None:
-        self.waits.append((selector, state, timeout))
-        if self.current.wait is not None:
-            raise self.current.wait
-
-    async def content(self) -> str:
-        if self.current.content_error is not None:
-            raise self.current.content_error
-        return self.current.held
-
-    async def query_selector_all(self, selector: str) -> list[_Element]:
-        self.asked_for.append(selector)
-        return list(self.current.elements or []) if selector == COURSE_LINKS else []
+    def __init__(self, hits: list[dict] | None = None, ask_error: Exception | None = None, body: str | None = None, shapeless: bool = False) -> None:
+        self.hits = hits if hits is not None else []
+        self.ask_error, self.body, self.shapeless = ask_error, body, shapeless
 
 
-class _Browser:
-    """``async_playwright()`` as the reading uses it: one browser, one context, one page."""
+class _Layer:
+    """The search layer as the reading asks it, page by page: it answers what each page says, by the page the ask carries.
 
-    def __init__(self, page: _Page) -> None:
-        self.page = page
-        self.chromium = self
+    Every ask is recorded: its address, its query of authentication, its body, its budget and its headers.
+    """
 
-    async def __aenter__(self) -> "_Browser":
-        return self
+    def __init__(self, pages: dict[int, _Page]) -> None:
+        self.pages, self.asks = pages, []
 
-    async def __aexit__(self, *exc: object) -> None:
-        return None
+    def post(self, url: str, **options: object) -> requests.Response:
+        ask = options.get("json") or {}
+        first = (ask.get("requests") or [{}])[0]  # the page the ask carries, as the layer counts its pages from zero
+        number = int(first.get("page") or 0) + 1
+        self.asks.append({"url": url, "number": number, **options})
+        the_page = self.pages.get(number, _Page())
+        if the_page.ask_error is not None:
+            raise the_page.ask_error
+        answer = requests.Response()
+        answer.status_code = 200
+        if the_page.body is not None:
+            answer._content = the_page.body.encode()
+        elif the_page.shapeless:
+            answer._content = json.dumps({"no": "results in this answer"}).encode()
+        else:
+            answer._content = json.dumps({"results": [{"hits": the_page.hits}]}).encode()
+        return answer
 
-    async def launch(self, **options: object) -> "_Browser":
-        return self
 
-    async def new_context(self, **options: object) -> "_Browser":
-        return self
-
-    async def new_page(self) -> _Page:
-        return self.page
-
-    async def close(self) -> None:
-        return None
-
-
-def _reading(monkeypatch: pytest.MonkeyPatch, *answers: _Answer) -> tuple[module.PluralsightETL, _Page]:
-    """An ETL of as many pages as ``answers``, read in a browser that answers as they say and with no wait between two pages."""
-    page = _Page(dict(enumerate(answers, 1)))
-    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _Browser(page))
+def _reading(monkeypatch: pytest.MonkeyPatch, *pages: _Page) -> tuple[module.PluralsightETL, _Layer]:
+    """An ETL of as many pages as ``pages``, read against a search layer that answers as they say, with no pause between two pages."""
+    layer = _Layer(dict(enumerate(pages, 1)))
+    monkeypatch.setattr(module.requests, "post", layer.post)
     monkeypatch.setattr(module.random, "uniform", lambda low, high: 0)
-    return module.PluralsightETL(max_pages=len(answers)), page
+    return module.PluralsightETL(max_pages=len(pages)), layer
 
 
 def _read(etl: module.PluralsightETL) -> list[dict]:
-    """The reading, in a loop of its own through the helper of the tests."""
-    return run_coroutine(etl._extract_async())
+    return etl.extract()
 
 
 def _titles(courses: list[dict]) -> list[str]:
@@ -303,162 +287,179 @@ def _loud(etl: module.PluralsightETL, caplog: pytest.LogCaptureFixture) -> list[
     return [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.levelno >= logging.WARNING]
 
 
-def test_a_run_where_every_page_loads_leaves_no_file_and_says_nothing_of_a_page_at_info(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Until T-477 every run saved ``debug_page_1_playwright.html`` with a line at INFO, and wrote one line at INFO per page and per course. A page that loads leaves
-    nothing in the folder of the run; what is said per page and per course is said at DEBUG, with the same words; the address of each page (T-446) and the line
-    that closes the run stay at INFO."""
-    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer([_Element("beta", "Beta"), _Element("gamma", "Gamma")]))
+def test_a_run_where_every_page_answers_leaves_no_file_and_says_the_address_of_no_ask(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A page that answers costs its ask alone: what is said per page and per course is said at DEBUG, the page number of each ask and the
+    line that closes the run stay at INFO, and no line at INFO names the address of the layer, whose query carries the site's public
+    search key. Nothing is written into the folder of the run: the file of the courses is written by the load, as before."""
+    etl, layer = _reading(monkeypatch, _Page([_hit("alpha", "Alpha")]), _Page([_hit("beta", "Beta"), _hit("gamma", "Gamma")]))
     caplog.set_level(logging.DEBUG, logger=etl.logger.name)
 
     courses = _read(etl)
 
-    assert _titles(courses) == ["Alpha", "Beta", "Gamma"] and page.visited == [1, 2]
-    assert _files(etl) == []  # no debug page of a run where every page loads
-    assert _said(etl, caplog, logging.INFO) == [f"Navigating to: {etl.browse_url}?sort=new&page={number}" for number in (1, 2)] + ["Extracted 3 courses total"]
+    assert _titles(courses) == ["Alpha", "Beta", "Gamma"] and [ask["number"] for ask in layer.asks] == [1, 2]
+    assert _files(etl) == []  # the reading writes nothing: the load writes the file, as before
+    assert _said(etl, caplog, logging.INFO) == ["Asking the search layer for page 1", "Asking the search layer for page 2", "Extracted 3 courses total"]
+    assert not [message for message in _said(etl, caplog, logging.INFO) if "algolia" in message.lower()]  # no line names the layer by its address
     said_at_debug = _said(etl, caplog, logging.DEBUG)
-    for line in ("Extracting from page 1", "Extracting from page 2", "Found 1 elements with selector:", "Found 2 elements with selector:", "Found 1 course elements on page 1", "Found 2 course elements on page 2", "Successfully extracted course: Alpha", "Successfully extracted course: Beta", "Successfully extracted course: Gamma"):
+    for line in ("Extracting from page 1", "Extracting from page 2", "Found 1 hits on page 1", "Found 2 hits on page 2", "Found 1 courses on page 1", "Found 2 courses on page 2", "Successfully extracted course: Alpha", "Successfully extracted course: Beta", "Successfully extracted course: Gamma"):
         assert any(message.startswith(line) for message in said_at_debug)  # said per page and per course, at DEBUG
-    assert not [message for message in said_at_debug if message.startswith("Saved debug HTML")]  # the line that said where the page was saved is gone
 
 
-def test_a_page_read_by_the_parser_says_its_line_at_debug(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """No selector gave an element and the parser found the course links in the HTML: the line that says how many is said at DEBUG, with its words."""
-    etl, page = _reading(monkeypatch, _Answer(held='<html><body><a href="/courses/delta">Delta</a></body></html>'))
-    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+def test_an_ask_carries_the_page_s_own_query_with_one_budget_and_no_pause_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-511. The reading asks the layer for the page's own query, as the page itself builds it for ``?sort=new&page=N``: the replica of the
+    newest first that the page's static HTML names, the page's own filter of its four kinds of content, twenty hits a page, the page
+    counted as the layer counts it, from zero. One ask carries one budget of thirty seconds, measured from the layer's own answers, and
+    no pause is made before the first ask: the pause of courtesy is made between two pages, as before.
 
-    assert _titles(_read(etl)) == ["Delta"]
-
-    assert [message for message in _said(etl, caplog, logging.DEBUG) if message.startswith("Found ")] == ["Found 1 course links via BeautifulSoup", "Found 1 course elements on page 1"]
-    assert "Found 1 course links via BeautifulSoup" not in _said(etl, caplog, logging.INFO)
-
-
-def test_a_page_that_cannot_be_read_keeps_its_html_and_one_line_names_the_file_by_its_path(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """T-477: the page that fails keeps its HTML as evidence, under the one name that the next page that fails overwrites, and one line at WARNING names the file by
-    its path from the root of the project, never an address. The page gives no course and the next one is read, as before."""
-    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer(navigation=TIMED_OUT), _Answer([_Element("gamma", "Gamma")]))
-    caplog.set_level(logging.WARNING, logger=etl.logger.name)
-
-    courses = _read(etl)
-
-    assert _titles(courses) == ["Alpha", "Gamma"] and page.visited == [1, 2, 3]
-    assert _files(etl) == [KEPT_NAME]  # the page that loaded left nothing
-    assert (etl.output_dir / KEPT_NAME).read_text(encoding="utf-8") == A_PAGE  # what the browser held
-    assert _loud(etl, caplog) == [
-        ("ERROR", f"Error extracting page 2: Error: {TIMED_OUT}"),
-        ("WARNING", f"Page 2 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
-    ]
-
-
-def test_the_next_page_that_fails_overwrites_the_dump(monkeypatch: pytest.MonkeyPatch) -> None:
-    """T-477: the name is fixed, so a dump never piles up: the page that fails after another one overwrote what that one left."""
-    etl, page = _reading(monkeypatch, _Answer(navigation=TIMED_OUT))
-    _read(etl)
-    later = "<html><body>Another page made for this file</body></html>"
-    etl, page = _reading(monkeypatch, _Answer(navigation=TIMED_OUT, held=later))
-
-    _read(etl)  # a second reading: the dump of the first is there, and it is replaced
-
-    assert _files(etl) == [KEPT_NAME]
-    assert (etl.output_dir / KEPT_NAME).read_text(encoding="utf-8") == later
-
-
-def test_a_page_is_waited_for_by_its_course_links_attached_with_one_budget_and_no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
-    """T-492. The reading asks the page for its course links, attached, with one budget of fifteen seconds, and for nothing before it.
-
-    Until 2026-12-08 it paused five seconds after the navigation and then asked for the first match, in the order of the document, of a list of
-    four selectors to be visible. On the catalog of that day the first match was a ``div`` inside a menu of the header that the page keeps
-    hidden (an ancestor with ``display: none``): the wait ran out on every page, fifteen seconds in all, with a line that said no selector had
-    been found, while the ten course links were there and visible. The reading went on and took them through the second selector of its list, the
-    links, the only one the catalog matched: that is the selector it waits for now and the first of its list, and the one the double answers.
+    Until 2026-12-09 the reading waited, in a browser, for the course links of the page attached, with a budget of fifteen seconds: no
+    course link is in the HTML the page answers any more, and none renders for a headless browser in thirty seconds of polling.
     """
-    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")]), _Answer([_Element("beta", "Beta")]))
+    etl, layer = _reading(monkeypatch, _Page([_hit("alpha", "Alpha")]), _Page([_hit("beta", "Beta")]))
+    pauses: list[float] = []
+    monkeypatch.setattr(module.time, "sleep", pauses.append)
 
     assert _titles(_read(etl)) == ["Alpha", "Beta"]
 
-    assert page.waits == [(COURSE_LINKS, "attached", 15000)] * 2  # one ask per page: the links, attached, the whole budget
-    assert page.pauses == []  # no pause of courtesy before the wait
-    assert page.asked_for[0] == COURSE_LINKS  # the reading takes its elements from the selector it waited for
+    assert len(layer.asks) == 2  # one ask per page
+    for number, ask in enumerate(layer.asks, 1):
+        assert ask["url"] == ENDPOINT  # the one address the reading asks
+        assert ask["timeout"] == BUDGET  # the whole budget, on every ask
+        assert ask["params"] == {"x-algolia-application-id": module.ALGOLIA_APPLICATION_ID, "x-algolia-api-key": module.SEARCH_KEY, "x-algolia-agent": module.ALGOLIA_AGENT}
+        assert ask["headers"]["User-Agent"] == SCRAPER_DEFAULT_USER_AGENT
+        assert ask["headers"]["Content-Type"] == "text/plain"  # as the page's own client sends it
+        first = ask["json"]["requests"][0]
+        assert first["indexName"] == THE_INDEX  # the replica of the newest first
+        assert first["filters"] == THE_FILTER  # the page's own filter
+        assert first["hitsPerPage"] == HITS_PER_PAGE and first["page"] == number - 1  # twenty a page, counted from zero
+        assert first["query"] == ""  # no words asked: the whole newest catalog, as the page's grid shows it
+    assert pauses == [0]  # one pause, between the two pages: none before the first ask
 
 
-def test_a_page_that_showed_no_course_in_time_and_has_none_keeps_its_html(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The wait for the course links ran out, and the page gave no course either: the page could not be read, and its HTML is the evidence of what
-    the site answered, as in Viajeros Piratas since T-449. The line of the wait says what happened (T-492): not that no selector was found."""
-    etl, page = _reading(monkeypatch, _Answer(wait=THE_WAIT_RAN_OUT))
+def test_the_reading_keeps_the_courses_alone_of_what_the_filter_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The filter of the ask is the page's own, and it answers the four kinds of content of the catalog: the reading keeps the hits whose
+    path is a course's, as the reading of the pages kept the links under ``/courses/`` and nothing else (T-511). The record of a course
+    keeps the fields the hit spells: the authors for the instructor, the duration and the level as the layer spells them, and the URL
+    built whole from the path."""
+    etl, layer = _reading(monkeypatch, _Page([_hit("alpha", "Alpha"), _hit("a-path", "A path", path="/paths/a-path", pageType="Learning path"), _hit("a-lab", "A lab", path="/labs/a-lab", pageType="Lab")]))
+    monkeypatch.setattr(module, "utc_now", lambda: FROZEN.replace(tzinfo=None))
+
+    courses = _read(etl)
+
+    assert len(layer.asks) == 1
+    assert _titles(courses) == ["Alpha"]
+    assert courses[0]["url"] == "https://www.pluralsight.com/courses/alpha"  # built whole from the path
+    assert courses[0]["course_id"] == "alpha"  # read off the URL, as before
+    assert courses[0]["instructor"] == "Someone"  # the authors of the hit
+    assert courses[0]["duration"] == "1h 3m" and courses[0]["level"] == "Intermediate"  # as the layer spells them
+    assert courses[0]["provider"] == "Pluralsight"
+    assert courses[0]["scraped_at"] == "2026-12-06T17:05:00+00:00"  # a stamp of ours, with its zone
+
+
+def test_an_ask_that_cannot_be_made_costs_that_page_alone(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """T-477. The ask of a page raises, and the reading says so at ERROR by the class of what failed — a line of the client names the
+    address that was asked for, and the site's public search key travels in it — and asks the next page, as a page that failed always
+    did. The page that failed is kept nowhere: an ask of the layer has no page to keep."""
+    etl, layer = _reading(monkeypatch, _Page(ask_error=OUT_OF_REACH), _Page([_hit("beta", "Beta")]))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    assert _read(etl) == []
+    courses = _read(etl)
 
-    assert _files(etl) == [KEPT_NAME]
-    assert _loud(etl, caplog) == [
-        ("WARNING", RAN_OUT),
-        ("WARNING", f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
-    ]
+    assert _titles(courses) == ["Beta"] and [ask["number"] for ask in layer.asks] == [1, 2]  # the next page is asked, as before
+    assert _files(etl) == []
+    assert _loud(etl, caplog) == [("ERROR", f"Error extracting page 1: {UNREACHABLE}")]
 
 
-def test_a_page_whose_wait_ran_out_and_then_gave_its_courses_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The wait ran out and the reading went on, as it does, and found the courses: the page was read, and nothing is kept of it (T-449)."""
-    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")], wait=THE_WAIT_RAN_OUT))
+def test_an_answer_that_is_not_json_costs_that_page_alone(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The answer of a page is a text that is not JSON: the reading says it at ERROR by the class of the client's own decoder, which
+    quotes no message, and asks the next page, as before."""
+    etl, layer = _reading(monkeypatch, _Page(body=NOT_JSON), _Page([_hit("beta", "Beta")]))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    assert _titles(_read(etl)) == ["Alpha"]
+    assert _titles(_read(etl)) == ["Beta"] and len(layer.asks) == 2
 
-    assert _files(etl) == [] and _loud(etl, caplog) == [("WARNING", RAN_OUT)]
+    assert _loud(etl, caplog) == [("ERROR", f"Error extracting page 1: {NOT_FROM_JSON}")]
 
 
-def test_a_page_that_loads_and_brings_no_course_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The page loaded and shows none of its selectors nor any course link: an empty answer. Nothing is kept and nothing is said at WARNING or above."""
-    etl, page = _reading(monkeypatch, _Answer())
+def test_an_answer_that_holds_no_results_costs_that_page_alone(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The answer of a page is JSON of another shape than the layer's: the reading says so at ERROR by the class and the message, which
+    names the page and no address, and asks the next page, as before."""
+    etl, layer = _reading(monkeypatch, _Page(shapeless=True), _Page([_hit("beta", "Beta")]))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    assert _read(etl) == []
+    assert _titles(_read(etl)) == ["Beta"] and len(layer.asks) == 2
 
-    assert _files(etl) == [] and _loud(etl, caplog) == []
+    assert _loud(etl, caplog) == [("ERROR", "Error extracting page 1: ValueError: the answer of page 1 holds no results")]
 
 
-def test_when_the_html_cannot_be_read_one_line_says_so_and_no_file_is_written(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """The evidence never decides how the run ends: the browser holds nothing, one line at WARNING says so by the class of the error, and no file is written.
-    The page gives no course, as before."""
-    etl, page = _reading(monkeypatch, _Answer(content_error=GONE))
+def test_an_answer_of_another_kind_than_the_client_raises_costs_that_page_alone(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """An answer whose status is no answer of the layer: the ask says it at ERROR by the class and the status, which name no address,
+    and the next page is asked, as before."""
+    refused = requests.exceptions.HTTPError("503 Service Unavailable")
+    refused.response = requests.Response()
+    refused.response.status_code = 503  # what raise_for_status leaves: the answer attached, and the status with it
+    etl, layer = _reading(monkeypatch, _Page(ask_error=refused), _Page([_hit("beta", "Beta")]))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    assert _read(etl) == []
+    assert _titles(_read(etl)) == ["Beta"] and len(layer.asks) == 2
+
+    assert _loud(etl, caplog) == [("ERROR", "Error extracting page 1: HTTPError 503")]
+
+
+def test_a_page_whose_answer_holds_no_course_says_the_counts_at_debug_and_keeps_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A page that answers with hits and no course among them — the paths, the labs and the certifications of the filter — and a page
+    that answers with no hit at all are empty answers: the counts are said at DEBUG, nothing at WARNING or above, and nothing is kept
+    in the folder of the run."""
+    etl, layer = _reading(monkeypatch, _Page(), _Page([_hit("a-path", "A path", path="/paths/a-path", pageType="Learning path")]))
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+
+    assert _read(etl) == [] and len(layer.asks) == 2
 
     assert _files(etl) == []
-    assert _loud(etl, caplog) == [
-        ("ERROR", f"Error extracting page 1: Error: {GONE}"),
-        ("WARNING", f"The HTML of page 1 could not be kept as evidence: Error: {GONE}"),
-    ]
+    said_at_debug = _said(etl, caplog, logging.DEBUG)
+    for line in ("Found 0 hits on page 1", "Found 0 courses on page 1", "Found 1 hits on page 2", "Found 0 courses on page 2"):
+        assert line in said_at_debug  # the counts of an empty answer, at DEBUG
+    assert _loud(etl, caplog) == []
 
 
-@pytest.mark.parametrize(
-    ("raised", "said"),
-    [
-        (THE_WAIT_RAN_OUT, RAN_OUT),  # the wait ran out
-        (THE_BROWSER_IS_GONE, f"The wait for the course links of page 1 ended with Error: {THE_BROWSER_IS_GONE}: the page is read as it is"),  # the page or the browser is gone: its class, then its message, which names no address
-    ],
-    ids=["TimeoutError", "Error"],
-)
-def test_the_wait_for_the_course_links_catches_the_errors_of_the_browser_and_goes_on(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, raised: Exception, said: str) -> None:
-    """The wait for the course links catches what the browser raises: the two classes its package gives, ``TimeoutError`` and ``Error``, under which its private
-    ``TargetClosedError`` sits. It does what it did inside: one line at WARNING, which says what ended the wait (T-492), and the reading goes on."""
-    etl, page = _reading(monkeypatch, _Answer([_Element("alpha", "Alpha")], wait=raised))
+def test_a_hit_that_cannot_be_read_costs_itself_alone_and_is_said_at_debug(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A hit of a page whose course raises out of its reading: the hit costs itself alone, the line says it at DEBUG by the class, and
+    the other hits of the page are read, as an element that failed always did."""
+    etl, layer = _reading(monkeypatch, _Page([_hit("alpha", "Alpha"), _hit("beta", "Beta"), _hit("gamma", "Gamma")]))
+    real = etl._course_from_hit
+    reads = {"n": 0}
+
+    def reading(hit: dict) -> dict | None:
+        reads["n"] += 1
+        if reads["n"] == 2:
+            raise RuntimeError("the hit is not what the layer gives")
+        return real(hit)
+
+    monkeypatch.setattr(etl, "_course_from_hit", reading)
+    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
+
+    assert _titles(_read(etl)) == ["Alpha", "Gamma"] and len(layer.asks) == 1
+
+    assert "Error reading hit 2 of page 1: RuntimeError: the hit is not what the layer gives" in _said(etl, caplog, logging.DEBUG)
+
+
+def test_the_course_of_a_hit_whose_fields_cannot_be_read_is_said_at_warning_and_gives_no_course(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """A hit of the layer has fields that raise when the reading of the course reads them: the reading says it at WARNING by the class,
+    and the hit gives no course, as an element whose course could not be read always did."""
+    etl = module.PluralsightETL(max_pages=1)
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    assert _titles(_read(etl)) == ["Alpha"]
+    assert etl._course_from_hit(_BadHit(ValueError("the path of the hit is not a text"))) is None
 
-    assert _loud(etl, caplog) == [("WARNING", said)]
+    assert _loud(etl, caplog) == [("WARNING", "Error extracting course from hit: ValueError: the path of the hit is not a text")]
 
 
-def test_an_error_of_another_class_out_of_the_wait_is_not_hidden_by_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """Until T-477 a bare ``except`` took anything out of the wait, a task cancelled or an interrupt included, and the reading went on as if no selector had shown.
-    An error of another class comes out of the wait now, and the handler of the page says it by its class, as every error of a page."""
-    etl, page = _reading(monkeypatch, _Answer(wait=RuntimeError("not the error of a browser")))
+def test_a_run_where_every_ask_fails_reads_nothing_and_writes_nothing(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The layer is out of reach for every page: the reading says so page by page, extracts nothing, and writes nothing into the folder
+    of the run — no page is kept any more, and the file of the run before is the load's to keep (T-496)."""
+    etl, layer = _reading(monkeypatch, _Page(ask_error=OUT_OF_REACH), _Page(ask_error=OUT_OF_REACH))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    assert _read(etl) == []
+    assert _read(etl) == [] and len(layer.asks) == 2  # both pages are asked for: a page that fails costs that page alone
 
-    assert _loud(etl, caplog) == [
-        ("ERROR", "Error extracting page 1: RuntimeError: not the error of a browser"),
-        ("WARNING", f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"),
-    ]
-    assert _files(etl) == [KEPT_NAME]  # the page could not be read: its HTML is kept
+    assert _files(etl) == []
+    assert _loud(etl, caplog) == [("ERROR", f"Error extracting page {page}: {UNREACHABLE}") for page in (1, 2)]
