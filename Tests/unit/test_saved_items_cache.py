@@ -9,6 +9,7 @@ the file is a path-like stand-in, nothing touches data/.
 
 import json
 import logging
+import os
 from types import SimpleNamespace
 
 import dash
@@ -21,28 +22,62 @@ from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.saved_items import SAVE_CANDIDATES
 
 
+class _TempFile:
+    """The temporary sibling a star writes through: real bytes on disk under ``tmp_path``."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def write_text(self, text, encoding="utf-8"):
+        self.path.write_text(text, encoding="utf-8")
+        return len(text)
+
+    def unlink(self, missing_ok=False):
+        self.path.unlink(missing_ok=missing_ok)
+
+    def __fspath__(self):
+        return str(self.path)
+
+
 class _FakeFile:
     """Path-like stand-in for saved_items.json that counts reads.
 
     ``stat()`` keeps reporting the size given at construction, so a rewrite
     that ends up with the same length keeps the same (mtime, size) stamp: the
-    case the write counter exists for.
+    case the write counter exists for. The file backs onto a real path under
+    ``tmp_path`` so ``os.replace`` moves the temporary sibling over it for real;
+    from that moment on, what the file holds is what the backing carries, and
+    until then it is ``text`` (``None``: missing).
     """
 
-    def __init__(self, text="[]"):
+    name = "saved_items.json"
+
+    def __init__(self, text="[]", root=None):
         self.text = text
         self.reads = 0
         self.mtime_ns = 1_000_000_000_000_000_000
         self.size = len(text)
         self.parent = self
+        self.backing = (root / self.name) if root is not None else None
+
+    def __fspath__(self):
+        return str(self.backing)
+
+    def with_name(self, name):
+        return _TempFile(self.backing.with_name(name))
+
+    def _backed(self):
+        return self.backing is not None and self.backing.exists()
 
     def stat(self):
-        if self.text is None:
+        if self.text is None and not self._backed():
             raise OSError("no such file")
         return SimpleNamespace(st_mtime_ns=self.mtime_ns, st_size=self.size)
 
     def read_text(self, encoding="utf-8"):
         self.reads += 1
+        if self._backed():
+            return self.backing.read_text(encoding="utf-8")
         if self.text is None:
             raise OSError("no such file")
         return self.text
@@ -50,15 +85,11 @@ class _FakeFile:
     def mkdir(self, **_kwargs):
         return None
 
-    def write_text(self, text, encoding="utf-8"):
-        self.text = text
-        return len(text)
-
 
 @pytest.fixture
-def saved_file(monkeypatch):
+def saved_file(monkeypatch, tmp_path):
     """Point the saved-items store at a stand-in file with a clean registry."""
-    fake = _FakeFile()
+    fake = _FakeFile(root=tmp_path)
     monkeypatch.setattr(saved_items, "SAVED_FILE", fake)
     # Not only polite: the stand-in's stamp is its repr, and a reused memory
     # address would make a new file look like the previous test's.
@@ -252,6 +283,36 @@ def test_the_star_button_stays_as_it_was_and_the_log_says_why(saved_file, caplog
     assert saved_file.text == "{ not json"
     [line] = caplog.records
     assert line.getMessage().startswith(f"Error computing saved-item toggle response: ETLError: The saved items file is there and cannot be read whole (JSONDecodeError: {_what_the_decoder_says('{ not json')}): {KEPT}")
+
+
+# ---------------------------------------------------------------------------
+# Nothing is left half-written over the file (T-504)
+# ---------------------------------------------------------------------------
+
+
+def test_a_move_that_fails_keeps_the_file_byte_for_byte(tmp_path, monkeypatch, caplog):
+    """A star torn between the temporary sibling and the move over the real file (a process dying mid-write, T-504)
+    leaves the real bytes as they are, answers False, says so in one line at ERROR, and sweeps the half-written
+    temporary file away: the next save must not refuse a file the save itself tore."""
+    path = tmp_path / "garden" / "saved_items.json"
+    path.parent.mkdir()
+    held = json.dumps([_record("Kept")])
+    path.write_text(held, encoding="utf-8")
+    monkeypatch.setattr(saved_items, "SAVED_FILE", path)
+    monkeypatch.setattr(saved_items, "_saved_stamp", None)
+
+    def failing_replace(temporary, destination):
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+
+    with caplog.at_level(logging.ERROR, logger=saved_items.logger.name):
+        assert saved_items.toggle_saved({"title": "New", "url": "http://example.com/new", "tab": "news"}) is False
+
+    assert path.read_text(encoding="utf-8") == held
+    assert list(path.parent.glob("*.tmp")) == []
+    [line] = caplog.records
+    assert line.getMessage() == "Could not write the saved items file: OSError: interrupted"
 
 
 # ---------------------------------------------------------------------------

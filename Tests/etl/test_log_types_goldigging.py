@@ -834,7 +834,7 @@ def test_the_purge_of_the_base_class_runs_under_the_double_of_the_settings(monke
     assert newer.exists()
 
 
-# --- Pluralsight: a catalog read in a browser, page by page ---#
+# --- Pluralsight: a catalog read out of the search layer its own page renders its grid from, page by page ---#
 
 
 def fails_with_async(mistake: BaseException) -> Callable[..., Any]:
@@ -846,77 +846,111 @@ def fails_with_async(mistake: BaseException) -> Callable[..., Any]:
     return stage
 
 
+class SearchLayer:
+    """The search layer of the catalog as the reading asks it: every ask is answered with a page of hits, empty unless ``page_hits`` says otherwise.
+
+    The asks are recorded, so a test can say how many pages were asked for.
+    """
+
+    page_hits: list[Any] | None = None
+
+    def __init__(self) -> None:
+        self.asked: list[dict[str, Any]] = []
+
+    def ask(self, url: str, **options: Any) -> requests.Response:
+        self.asked.append({"url": url, **options})
+        return self.answer()
+
+    def answer(self) -> requests.Response:
+        """The answer of one ask: a page of the layer."""
+        answer = requests.Response()
+        answer.status_code = 200
+        answer._content = json.dumps({"results": [{"hits": self.page_hits or []}]}).encode()
+        return answer
+
+
 @pytest.fixture()
-def catalog_in_a_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pluralsight.PluralsightETL:
-    """The ETL of Pluralsight with its folders under ``tmp_path``, two pages at most and no wait between two pages."""
+def catalog_in_a_search_layer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pluralsight.PluralsightETL:
+    """The ETL of Pluralsight with its folders under ``tmp_path``, two pages at most and no pause between two pages."""
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(tmp_path))
     monkeypatch.setattr(pluralsight.random, "uniform", lambda low, high: 0)
-    monkeypatch.setattr("playwright.async_api.async_playwright", no_browser)
-    monkeypatch.setattr(asyncio, "run", run_coroutine)  # extract() runs its loop through the helper, in a thread
+    monkeypatch.setattr(pluralsight.time, "sleep", lambda seconds: None)
     return pluralsight.PluralsightETL(max_pages=2)
 
 
-def browser_that_answers(monkeypatch: pytest.MonkeyPatch) -> Browser:
-    """Make ``async_playwright()`` answer a browser whose every navigation answers an empty page."""
-    browser = Browser(None, answered=100)
-    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: browser)
-    return browser
+def layer_that_answers(monkeypatch: pytest.MonkeyPatch) -> SearchLayer:
+    """Make ``requests.post`` answer a search layer whose every ask answers a page with no course."""
+    layer = SearchLayer()
+    monkeypatch.setattr(pluralsight.requests, "post", layer.ask)
+    return layer
 
 
-# Where a page of the catalog fails, and what the line says of it: in the navigation (the call log of the browser names the
-# address of the page), or in its content.
+# Where a page of the catalog fails, and what the line says of it: in the ask itself (the message of the client names the
+# address that was asked for, the key of the site's public search included), or in its answer.
 PLURALSIGHT_PAGES = [
-    pytest.param("navigation", navigation_that_times_out, "Error", id="navigation"),
-    pytest.param("content", a_local_error, "ValueError: the answer holds no price", id="local-error"),
-    pytest.param("content", an_error_naming_the_address, "ValueError", id="naming-the-address"),
-    pytest.param("content", over_a_request_error, "KeyError", id="over-a-request-error"),
+    pytest.param("the-ask", no_answer, "ConnectionError", id="the-ask"),
+    pytest.param("the-answer", a_local_error, "ValueError: the answer holds no price", id="local-error"),
+    pytest.param("the-answer", an_error_naming_the_address, "ValueError", id="naming-the-address"),
+    pytest.param("the-answer", over_a_request_error, "KeyError", id="over-a-request-error"),
 ]
 
 
 @pytest.mark.parametrize(("where", "failing", "text"), PLURALSIGHT_PAGES)
-def test_pluralsight_a_page_that_cannot_be_read_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, where: str, failing: Callable[[], BaseException], text: str) -> None:
-    """The handler of a page quoted the error, and the call log of a navigation that failed names the address that was asked for, the key included. The page gives no course and the next one is read, as before."""
+def test_pluralsight_a_page_that_cannot_be_read_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_search_layer: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, where: str, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler of a page says what ``error_text`` keeps of the error, and the message of a client that could not ask names the address that was asked for, the key included. The page gives no course and the next one is asked, as before."""
     mistake = failing()
-    browser = browser_that_answers(monkeypatch)
-    if where == "navigation":
-        browser.error, browser.answered = mistake, 0  # every navigation raises
-    else:
-        monkeypatch.setattr(browser, "content", fails_with_async(mistake))
+    layer = layer_that_answers(monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger=catalog_in_a_browser.logger.name):  # the logger of the instance, as the base class named it (T-491)
-        courses = catalog_in_a_browser.extract()
+    def asking(url: str, **options: Any) -> requests.Response:
+        layer.asked.append({"url": url, **options})
+        if where == "the-ask":
+            raise mistake
+        return layer.answer()
 
-    assert courses == [] and len(browser.visited) == 2  # both pages are asked for: a page that fails costs that page alone, as before
-    said = s.loud(caplog, catalog_in_a_browser.logger.name)
+    if where == "the-answer":
+        monkeypatch.setattr(layer, "answer", fails_with(mistake))
+    monkeypatch.setattr(pluralsight.requests, "post", asking)
+
+    with caplog.at_level(logging.WARNING, logger=catalog_in_a_search_layer.logger.name):  # the logger of the instance, as the base class named it (T-491)
+        courses = catalog_in_a_search_layer.extract()
+
+    assert courses == [] and len(layer.asked) == 2  # both pages are asked for: a page that fails costs that page alone, as before
+    said = s.loud(caplog, catalog_in_a_search_layer.logger.name)
     assert [line.message for line in said if line.level == "ERROR"] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
 @THREE_WAYS
-def test_pluralsight_a_browser_that_cannot_be_launched_is_logged_by_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
-    """The handler around the whole reading quoted the error of the browser. Nothing is read, as before."""
-    browser = browser_that_answers(monkeypatch)
-    monkeypatch.setattr(browser, "launch", fails_with_async(failing()))
+def test_pluralsight_a_layer_that_cannot_be_asked_at_all_costs_every_page_and_reads_nothing(monkeypatch: pytest.MonkeyPatch, catalog_in_a_search_layer: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """Every ask of the layer fails: the reading says it page by page, extracts nothing, and the run goes on to its load, as before. Until 2026-12-09 the reading failed whole, in the browser, before any page was asked, and one line said so."""
+    layer = layer_that_answers(monkeypatch)
+    mistake = failing()
 
-    with caplog.at_level(logging.WARNING, logger=catalog_in_a_browser.logger.name):  # the logger of the instance, as the base class named it (T-491)
-        courses = catalog_in_a_browser.extract()
+    def failing_ask(url: str, **options: Any) -> requests.Response:
+        layer.asked.append({"url": url, **options})
+        raise mistake
 
-    assert courses == [] and browser.visited == []  # no page is asked for, as before
-    assert [line.message for line in s.loud(caplog, catalog_in_a_browser.logger.name)] == [f"Error in async extraction: {text}"]
+    monkeypatch.setattr(pluralsight.requests, "post", failing_ask)
+
+    with caplog.at_level(logging.WARNING, logger=catalog_in_a_search_layer.logger.name):  # the logger of the instance, as the base class named it (T-491)
+        courses = catalog_in_a_search_layer.extract()
+
+    assert courses == [] and len(layer.asked) == 2  # both pages are asked for, as before
+    assert [line.message for line in s.loud(caplog, catalog_in_a_search_layer.logger.name)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
 @THREE_WAYS
-def test_pluralsight_a_page_whose_reading_raises_out_of_its_handler_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_browser: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
-    """The handler of the loop over the pages quoted the error of a page whose reading raised out of the handler of the page. The next page is read, as before."""
-    browser = browser_that_answers(monkeypatch)
-    monkeypatch.setattr(catalog_in_a_browser, "_extract_page_async", fails_with_async(failing()))
+def test_pluralsight_a_page_whose_reading_raises_out_of_its_handler_is_logged_by_its_number_and_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, catalog_in_a_search_layer: pluralsight.PluralsightETL, caplog: pytest.LogCaptureFixture, failing: Callable[[], BaseException], text: str) -> None:
+    """The handler of the loop over the pages says what a page's reading raised out of its own reading, by the class. The next page is asked, as before."""
+    layer = layer_that_answers(monkeypatch)
+    monkeypatch.setattr(catalog_in_a_search_layer, "_ask_for_hits", fails_with(failing()))
 
-    with caplog.at_level(logging.WARNING, logger=catalog_in_a_browser.logger.name):  # the logger of the instance, as the base class named it (T-491)
-        courses = catalog_in_a_browser.extract()
+    with caplog.at_level(logging.WARNING, logger=catalog_in_a_search_layer.logger.name):  # the logger of the instance, as the base class named it (T-491)
+        courses = catalog_in_a_search_layer.extract()
 
-    assert courses == [] and browser.visited == []  # no navigation is made: the reading of every page raises before it
-    assert [line.message for line in s.loud(caplog, catalog_in_a_browser.logger.name)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
+    assert courses == [] and layer.asked == []  # no ask is made: the reading of every page raises before it
+    assert [line.message for line in s.loud(caplog, catalog_in_a_search_layer.logger.name)] == [f"Error extracting page {page}: {text}" for page in (1, 2)]
     says_nothing_of_it(caplog.text, *as_logged(caplog))
 
 
@@ -1673,7 +1707,7 @@ def test_the_logger_of_the_module_is_named_with_the_path_of_its_module(monkeypat
 # decoder alone never sees an address (the decoder writes its message itself), and its line had no class: it read like a sentence of
 # the site. A row of the decoder is given a document the real decoder refuses, and says the class, then the message.
 #
-# The log is read at DEBUG for every row, the two lines of Pluralsight that are at DEBUG among them. The addresses are looked for at
+# The log is read at DEBUG for every row, the one line of Pluralsight that is at DEBUG among them. The addresses are looked for at
 # WARNING and above, as everywhere in this file: a line at INFO may name one (T-446), and so may one at DEBUG.
 
 
@@ -2008,18 +2042,20 @@ SCAVENGING_DECODER = [
     pytest.param(Quoted(id="scavenging-a-configuration-that-is-not-json", stage=_scavenging_a_configuration_that_is_not_json, level="ERROR", line="Invalid JSON in ", said=lambda text, where: [f"Invalid JSON in {where / 'scavenging.json'}: {text}"]), "{ not json: made for this file", id="scavenging-a-configuration-that-is-not-json"),
 ]
 
-# Pluralsight: seven lines. Two are at DEBUG, in the reading of a page over the elements the browser gives (a line at DEBUG may name an
-# address elsewhere, so the addresses of a row are looked for at WARNING and above, as everywhere in this file). One catches a course, one
-# the transform, one the file of the run before (by class, the error of the decoder among them: it has a row of the decoder too), and two
-# end the save, the last with the error raised again.
+# Pluralsight: seven lines. One is at DEBUG, in the reading of a page over the hits the search layer answers (a line at DEBUG may name an
+# address elsewhere, so the addresses of a row are looked for at WARNING and above, as everywhere in this file). One says the course of a
+# hit whose fields cannot be read, one the ask of a page that failed, one the transform, one the file of the run before (by class, the
+# error of the decoder among them: it has a row of the decoder too), and two end the save, the last with the error raised again.
 
-THE_SELECTORS = ('a[href*="/courses/"]', 'div[data-cy*="course"]', ".course-card", '[class*="course"]', '[data-testid*="course"]', ".search-result", '[class*="card"]')  # as the reading of a page lists them, in their order: the course links first, since T-492
 A_RAW_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": "Pluralsight"}  # at a made-up address, the key included
 
 
 def a_pluralsight_etl_under(monkeypatch: pytest.MonkeyPatch, where: Path) -> pluralsight.PluralsightETL:
-    """The ETL of Pluralsight with its folders under ``where`` and one page at most."""
+    """The ETL of Pluralsight with its folders under ``where``, one page at most, its layer doubled and no pause between two pages."""
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
+    monkeypatch.setattr(pluralsight.random, "uniform", lambda low, high: 0)
+    monkeypatch.setattr(pluralsight.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(pluralsight.requests, "post", SearchLayer().ask)
     return pluralsight.PluralsightETL(max_pages=1)
 
 
@@ -2028,65 +2064,46 @@ def a_course() -> pluralsight.PluralsightCourseModel:
     return pluralsight.PluralsightCourseModel(title=A_RAW_COURSE["title"], url=ADDRESS)
 
 
-class _ThePage:
-    """The page of the catalog as the reading of one page drives it after its navigation.
-
-    ``elements`` is what the first selector asked for answers; every other selector raises ``error``. When ``elements`` is None, every
-    selector raises.
-    """
-
-    def __init__(self, elements: list[Any] | None, error: BaseException | None) -> None:
-        self.elements = elements
-        self.error = error
-        self.asked: list[str] = []
-
-    async def goto(self, url: str, timeout: int | None = None) -> None:
-        return None
-
-    async def wait_for_timeout(self, ms: int) -> None:
-        return None
-
-    async def wait_for_selector(self, selector: str, timeout: int | None = None, state: str | None = None) -> None:  # the wait of T-492 asks for its links attached; this double answers at once
-        return None
-
-    async def content(self) -> str:
-        return "<html><body></body></html>"
-
-    async def query_selector_all(self, selector: str) -> list[Any]:
-        self.asked.append(selector)
-        if self.elements is not None and len(self.asked) == 1:
-            return self.elements
-        raise self.error
-
-
-class _AnElementWhoseFieldsCannotBeRead(dict):
-    """An element the browser gave, of the kind the extractor reads by its fields: each of them raises when it is read."""
+class _AHitWhoseFieldsCannotBeRead(dict):
+    """A hit the search layer answered, of the kind the reader reads by its fields: each of them raises when it is read."""
 
     def __init__(self, mistake: BaseException) -> None:
-        super().__init__(type="playwright_element")
+        super().__init__(type="a hit made for this file")
         self.mistake = mistake
 
     def get(self, key: str, default: Any = None) -> Any:
         raise self.mistake
 
 
-def _pluralsight_an_element_whose_link_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
-    """A selector of the page answers one element, and its link cannot be read: the element gives no course, as before."""
-    page = _ThePage([SimpleNamespace(get_attribute=fails_with_async(mistake))], None)
-    return run_coroutine(a_pluralsight_etl_under(monkeypatch, where)._extract_page_async(page, 1))
+def _pluralsight_a_hit_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The course of the second hit of a page raises out of its reading: the hit costs itself alone, said at DEBUG, and the other hits of the page are read."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    layer = SearchLayer()
+    layer.page_hits = [{"title": "Alpha", "path": "/courses/alpha"}, {"title": "Beta", "path": "/courses/beta"}, {"title": "Gamma", "path": "/courses/gamma"}]
+    monkeypatch.setattr(pluralsight.requests, "post", layer.ask)
+    real = etl._course_from_hit
+    reads = {"n": 0}
+
+    def reading(hit: dict) -> dict | None:
+        reads["n"] += 1
+        if reads["n"] == 2:
+            raise mistake
+        return real(hit)
+
+    monkeypatch.setattr(etl, "_course_from_hit", reading)
+    return etl.extract()
 
 
-def _pluralsight_a_page_that_answers_no_selector(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
-    """Every selector of the page raises: the page is read again with the parser, as before, and gives no course."""
-    page = _ThePage(None, mistake)
-    read = run_coroutine(a_pluralsight_etl_under(monkeypatch, where)._extract_page_async(page, 1))
-    assert page.asked == list(THE_SELECTORS)  # each selector was asked for once, in the order of the module
-    return read
+def _pluralsight_a_hit_whose_course_cannot_be_built(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
+    """A hit the layer answered has fields that raise when they are read: it gives no course, as before."""
+    return a_pluralsight_etl_under(monkeypatch, where)._course_from_hit(_AHitWhoseFieldsCannotBeRead(mistake))
 
 
-def _pluralsight_a_course_whose_fields_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """An element the browser gave has fields that raise when they are read: it gives no course, as before."""
-    return a_pluralsight_etl_under(monkeypatch, where)._extract_course_from_element(_AnElementWhoseFieldsCannotBeRead(mistake))
+def _pluralsight_a_page_that_cannot_be_asked(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
+    """The ask of the page fails: the page costs that page alone, said at ERROR by the class, and the run goes on, as before."""
+    etl = a_pluralsight_etl_under(monkeypatch, where)
+    monkeypatch.setattr(etl, "_ask_for_hits", fails_with(mistake))
+    return etl.extract()
 
 
 def _pluralsight_a_course_that_cannot_be_transformed(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> list:
@@ -2131,9 +2148,9 @@ def _pluralsight_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPa
 
 
 PLURALSIGHT_QUOTED = [
-    Quoted(id="pluralsight-an-element-whose-link-cannot-be-read", stage=_pluralsight_an_element_whose_link_cannot_be_read, level="DEBUG", line="Error extracting from element"),
-    Quoted(id="pluralsight-a-page-that-answers-no-selector", stage=_pluralsight_a_page_that_answers_no_selector, level="DEBUG", line="Selector ", said=lambda text, where: [f"Selector {selector} failed: {text}" for selector in THE_SELECTORS]),
-    Quoted(id="pluralsight-a-course-whose-fields-cannot-be-read", stage=_pluralsight_a_course_whose_fields_cannot_be_read, level="WARNING", line="Error extracting course from element"),
+    Quoted(id="pluralsight-a-hit-that-cannot-be-read", stage=_pluralsight_a_hit_that_cannot_be_read, level="DEBUG", line="Error reading hit ", kind=RuntimeError, said=lambda text, where: [f"Error reading hit 2 of page 1: {text}"]),  # the hit that cannot be read is the second of the page
+    Quoted(id="pluralsight-a-hit-whose-course-cannot-be-built", stage=_pluralsight_a_hit_whose_course_cannot_be_built, level="WARNING", line="Error extracting course from hit"),
+    Quoted(id="pluralsight-a-page-that-cannot-be-asked", stage=_pluralsight_a_page_that_cannot_be_asked, level="ERROR", line="Error extracting page ", said=lambda text, where: [f"Error extracting page 1: {text}"]),  # one page: the ask of the page, said by its number
     Quoted(id="pluralsight-a-course-that-cannot-be-transformed", stage=_pluralsight_a_course_that_cannot_be_transformed, level="WARNING", line="Error transforming course data"),
     Quoted(id="pluralsight-a-file-of-the-run-before-that-cannot-be-read", stage=_pluralsight_a_file_of_the_run_before_that_cannot_be_read, level="ERROR", line=UNREAD_FILE, said=lambda text, where: [f"{UNREAD_FILE} ({text}): the run ends here and leaves the file as it is"]),  # as the line of Gumroad (T-493): the reading is the helper's
     Quoted(id="pluralsight-a-csv-file-that-cannot-be-written", stage=_pluralsight_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save to CSV"),

@@ -80,11 +80,17 @@ class CircuitBreaker:
         return CircuitBreakerState(etl_name=self.etl_name)
 
     def _save_state(self) -> None:
-        """Save state to JSON file."""
+        """Save state to JSON file.
+
+        The decision that led here was already made with the state in memory: this run stands by it, and the save carries it to
+        the next one (T-506). A state that cannot be saved never trips the breaker by itself — the next process reads the state
+        saved before it, or none and starts closed.
+        """
         try:
             self.state_file.write_text(self.state.model_dump_json(indent=2), encoding="utf-8")
         except Exception as e:
-            self.logger.error(f"Failed to save circuit breaker state for {self.etl_name}: {e}")
+            lost = "the decision of this run stands; the next one reads the state saved before it, or none and starts closed, so a state that cannot be saved never trips the breaker by itself"
+            self.logger.error(f"Failed to save circuit breaker state for {self.etl_name}: {e} — {lost}")
 
     def can_proceed(self) -> bool:
         """Check if the ETL is allowed to run."""

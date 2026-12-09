@@ -31,6 +31,8 @@ from typing import Any
 import pytest
 import requests
 
+from src.exceptions.etl import ETLError
+
 import src.etl.goldigging.goldigging_scavenging_etl as scavenging_etl
 
 OUTPUT = Path("data") / "goldigging_scavenging" / "output"
@@ -311,6 +313,34 @@ def test_one_listing_failing_costs_its_own_files_and_the_other_is_saved(monkeypa
         name: content for name, content in before.items() if "audiobooks" in name
     }  # its files as the last good run left them
     assert not (output / "audiobooks").exists()
+
+
+def test_a_category_file_that_cannot_be_written_fails_the_run_and_keeps_the_previous_files(
+    monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The JSON file of a category cannot be written (a full disk): the run fails with ``ETLError`` and the files of the last good
+    run stay as they were (T-506). Until then the run said the error, wrote its CSV and ended well with the previous file in place."""
+    _with_tokens(monkeypatch)
+    before = _previous_outputs(run_root)
+    _serve(monkeypatch, lambda url, attempt: _Answer(ONE_ENTRY))
+    real_write = scavenging_etl.write_json_whole
+
+    def fails_for_a_category_file(path: Any, data: Any, **kwargs: Any) -> None:
+        if str(path).endswith("rss_entries.json"):  # the aggregated file of a category, not the per-listing one beside it
+            raise OSError("disk full")
+        real_write(path, data, **kwargs)
+
+    monkeypatch.setattr(scavenging_etl, "write_json_whole", fails_for_a_category_file)
+    caplog.set_level(logging.INFO, logger=scavenging_etl.logger.name)
+
+    with pytest.raises(ETLError, match="disk full") as caught:
+        scavenging_etl.main()
+
+    assert isinstance(caught.value.__cause__, OSError)
+    _assert_no_account(caplog, caught.value)
+    assert {name: content for name, content in _files(run_root).items() if name in before} == before
+    output = run_root / OUTPUT
+    assert json.loads((output / "audiobooks_rss_entries.json").read_text(encoding="utf-8")) == [{"title": "from the last good run of audiobooks"}]  # the file of the run before stays
 
 
 def test_a_listing_whose_document_came_from_another_address_is_read_from_there(monkeypatch: pytest.MonkeyPatch, run_root: Path) -> None:

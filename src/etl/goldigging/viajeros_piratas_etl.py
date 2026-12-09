@@ -18,6 +18,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.ecommerce import TravelDeal, TravelDealRawData
 from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import write_json_whole
@@ -519,7 +520,12 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             return None
 
     def load(self, data: list[TravelDeal]) -> None:
-        """Load the transformed deals into JSON and CSV files."""
+        """Load the transformed deals into JSON and CSV files.
+
+        Raises:
+            ETLError: The JSON file of this run cannot be written (T-506). Nothing is saved then, and the file of the run before
+                stays as it is.
+        """
         if not data:
             self.logger.warning("No deals to load")
             return
@@ -538,9 +544,14 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
         try:
             write_json_whole(json_file, deals_data, default=str)
             self.logger.info(f"Saved {len(deals_data)} deals to {json_file}")
-        except (OSError, TypeError, ValueError) as e:
+        except (TypeError, ValueError) as e:
             # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
             self.logger.error(f"Error saving JSON file: {error_text(e)}")
+        except OSError as e:
+            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410).
+            # A write that cannot be finished fails the run (T-506): the base class ends it, and the file of the run before stays as it is.
+            self.logger.error(f"Error saving JSON file: {error_text(e)}")
+            raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept", etl_name=self.name, phase="load") from e
 
         # Save as CSV
         csv_file = self.output_dir / "viajeros_piratas_deals.csv"
