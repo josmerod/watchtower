@@ -10,24 +10,64 @@ use the day it is shown again.
 
 import json
 import logging
+import os
 
 import pytest
 
 from src.web.dashboard.components import shortcuts_tab
 
 
-class _File:
-    """Path-like stand-in for custom_shortcuts.json: ``text`` is what it holds, and ``None`` that it is missing."""
+class _TempFile:
+    """The temporary sibling a save writes through: real bytes on disk, recorded for the assertions."""
 
-    def __init__(self, text=None):
+    def __init__(self, path, owner):
+        self.path = path
+        self.owner = owner
+
+    def write_text(self, text, encoding="utf-8"):
+        self.owner.writes.append(text)
+        self.path.write_text(text, encoding="utf-8")
+        return len(text)
+
+    def unlink(self, missing_ok=False):
+        self.path.unlink(missing_ok=missing_ok)
+
+    def __fspath__(self):
+        return str(self.path)
+
+
+class _File:
+    """Path-like stand-in for custom_shortcuts.json: ``text`` is what it holds, and ``None`` that it is missing.
+
+    It backs onto a real path under ``tmp_path`` so ``os.replace`` moves the temporary sibling over it for real;
+    from that moment on, what the file holds is what the backing carries, and until then it is ``text``.
+    """
+
+    name = "custom_shortcuts.json"
+
+    def __init__(self, text=None, root=None):
         self.text = text
         self.writes = []
         self.parent = self
+        self.backing = (root / self.name) if root is not None else None
+
+    def __fspath__(self):
+        return str(self.backing)
+
+    def with_name(self, name):
+        return _TempFile(self.backing.with_name(name), self)
+
+    def _backed(self):
+        return self.backing is not None and self.backing.exists()
 
     def exists(self):
-        return self.text is not None
+        if self.text is not None:
+            return True
+        return self._backed()
 
     def read_text(self, encoding="utf-8"):
+        if self._backed():
+            return self.backing.read_text(encoding="utf-8")
         if self.text is None:
             raise OSError("no such file")
         return self.text
@@ -35,16 +75,11 @@ class _File:
     def mkdir(self, **_kwargs):
         return None
 
-    def write_text(self, text, encoding="utf-8"):
-        self.text = text
-        self.writes.append(text)
-        return len(text)
-
 
 @pytest.fixture
-def custom_file(monkeypatch):
+def custom_file(monkeypatch, tmp_path):
     """Point the tab at a stand-in file."""
-    fake = _File()
+    fake = _File(root=tmp_path)
     monkeypatch.setattr(shortcuts_tab, "CUSTOM_SHORTCUTS_PATH", fake)
     return fake
 
@@ -124,17 +159,48 @@ def test_a_real_file_on_disk_is_left_as_it_is(tmp_path, monkeypatch):
     assert path.read_bytes() == b'{"Docs": [{"name": "Ke'
 
 
-def test_a_write_that_fails_is_said_and_answers_false(custom_file, caplog, monkeypatch):
-    """The way of before: a file that cannot be written is said with one line at ERROR, and the caller answers False."""
-    custom_file.text = "{}"
+class _RefusingTemp:
+    """A temporary sibling whose write fails."""
 
-    def refusing(text, encoding="utf-8"):
+    def write_text(self, text, encoding="utf-8"):
         raise OSError("disk full")
 
-    monkeypatch.setattr(custom_file, "write_text", refusing)
+    def unlink(self, missing_ok=False):
+        return None
+
+
+def test_a_write_that_fails_is_said_and_answers_false(custom_file, caplog, monkeypatch):
+    """A temporary file that cannot be written is said with one line at ERROR, and the caller answers False."""
+    custom_file.text = "{}"
+
+    monkeypatch.setattr(custom_file, "with_name", lambda name: _RefusingTemp())
 
     with caplog.at_level(logging.ERROR, logger=shortcuts_tab.logger.name):
         assert shortcuts_tab._persist_custom(NEW) is False
 
     [line] = caplog.records
     assert line.getMessage() == "Could not write custom shortcuts: OSError: disk full"
+
+
+def test_a_move_that_fails_leaves_the_file_byte_for_byte(tmp_path, monkeypatch, caplog):
+    """A save torn between the temporary sibling and the move over the real file (a process dying mid-write, T-504)
+    leaves the real bytes as they are, answers False, says so in one line at ERROR, and sweeps the half-written
+    temporary file away: the next save must not refuse a file the save itself tore."""
+    path = tmp_path / "shortcuts" / "custom_shortcuts.json"
+    path.parent.mkdir()
+    held = json.dumps({"Docs": [{"name": "Kept", "url": "https://example.com/kept"}]})
+    path.write_text(held, encoding="utf-8")
+    monkeypatch.setattr(shortcuts_tab, "CUSTOM_SHORTCUTS_PATH", path)
+
+    def failing_replace(temporary, destination):
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+
+    with caplog.at_level(logging.ERROR, logger=shortcuts_tab.logger.name):
+        assert shortcuts_tab._persist_custom(NEW) is False
+
+    assert path.read_bytes() == held.encode("utf-8")
+    assert list(path.parent.glob("*.tmp")) == []
+    [line] = caplog.records
+    assert line.getMessage() == "Could not write custom shortcuts: OSError: interrupted"
