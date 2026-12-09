@@ -25,6 +25,8 @@ import pytest
 import requests
 
 from src.etl.news import news_get_podcasts as etl
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.utils import file_system
 from Tests.etl.clocks import madrid_clock
 
@@ -420,26 +422,43 @@ def test_the_episodes_kept_by_a_run_are_in_the_next_one_once_and_are_gone_when_t
     assert len(_kept_lines(caplog)) == 2  # the run where every feed answers says nothing of kept episodes
 
 
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as refused:
+        json.loads(text)
+    return str(refused.value)
+
+
 @pytest.mark.parametrize(
-    ("previous", "why"),
+    ("previous", "way"),
     [
-        (b'[{"title": "half of an episode"', "JSONDecodeError"),  # the file of a write that failed before T-391, or of a restore cut short
-        (b'{"episodes": []}', "the file holds no list of episodes"),  # JSON, and not the shape of the file
+        (b'[{"title": "half of an episode"', "cut"),  # the file of a write that failed before T-391, or of a restore cut short
+        (b'{"episodes": []}', "shape"),  # JSON, and not the shape of the file
+        (json.dumps([_episode_of_the_file(FIRST, 1), "a line of text", None, 3]).encode("utf-8"), "record"),  # a list with a record of another kind among the rest
     ],
-    ids=["not JSON", "not a list"],
+    ids=["not JSON", "not a list", "a record of another kind"],
 )
-def test_a_previous_file_that_cannot_be_read_keeps_nothing_and_says_it(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture, previous: bytes, why: str) -> None:
-    """The previous file is read to keep episodes from it: one that cannot be read gives none. The run goes on with what it read, as a first
-    run would, and a warning says so by its cause; the type of the error alone, as everywhere since T-410."""
-    _write_previous(root, previous)
+def test_a_previous_file_that_cannot_be_read_whole_ends_the_run_with_error_and_leaves_every_file_as_it_is(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture, previous: bytes, way: str) -> None:
+    """T-496. The previous file is read to keep episodes from it. Until 2026-12-09 one that could not be read gave none, a warning said so, and the run went on with
+    what it read: the episodes of a feed that is down went out of the file until it answered again, and an entry that was no episode among the others was
+    passed over. The reading ends with ``ETLError`` before anything is written: the helper says how in one line at ERROR, the wrapper of the script says the
+    type and raises it, the file stays as it is, and no dated copy appears."""
+    was = _write_previous(root, previous)
+    folder = root.joinpath(*FOLDERS)
+    names = sorted(path.name for path in folder.iterdir())
     _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
-    etl.main()
+    with pytest.raises(ETLError) as caught:
+        etl.main()
 
-    assert _titles(_file(root)) == READ_TITLES
-    assert _kept_lines(caplog) == [NOTHING_KEPT.format(FIRST)]
-    assert _lines(caplog, "WARNING", "Could not read the previous file") == [f"Could not read the previous file to keep the episodes of a feed that gives none: {why}"]
+    how = f"JSONDecodeError: {_what_the_decoder_says(previous.decode('utf-8'))}" if way == "cut" else "ValueError: the file holds no list of episodes"
+    reason = f"The file of the run before could not be read whole ({how}): the run ends here and leaves the file as it is"
+    assert error_text(caught.value) == f"ETLError: {reason}"
+    assert _kept_lines(caplog) == []  # no feed says that nothing was kept: the reading ended first
+    assert _lines(caplog, "ERROR")[-2:] == [reason, "Error in Podcasts ETL process: ETLError"]  # after the lines of the feed that is down
+    assert (folder / "podcasts_latest.json").read_bytes() == was == previous
+    assert sorted(path.name for path in folder.iterdir()) == names
 
 
 # ---- T-438: a feed of which the previous file holds nothing keeps nothing, and the line says that there was nothing to keep ----
@@ -471,19 +490,6 @@ def test_two_feeds_that_gave_none_say_each_its_own_line_when_the_previous_file_k
     assert _titles(_file(root)) == [f"Episode 1 of {SECOND}"] + [f"Episode of {source}" for source in FEED_NAMES[2:]]
     assert _kept_lines(caplog) == [NOTHING_KEPT.format(FIRST), KEPT.format(1, "", SECOND)]
     _no_address(caplog)
-
-
-def test_what_is_not_an_episode_in_the_previous_file_is_left_alone(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
-    """Only the episodes of the previous file that are episodes count: anything else in it gives nothing, and keeps the run from failing.
-    One episode kept, and the warning says one."""
-    _write_previous(root, [_episode_of_the_file(FIRST, 1), "a line of text", None, 3])
-    _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
-    caplog.set_level(logging.WARNING, logger=etl.logger.name)
-
-    etl.main()
-
-    assert _titles(_file(root)) == [f"Episode 1 of {FIRST}"] + READ_TITLES
-    assert _kept_lines(caplog) == [KEPT.format(1, "", FIRST)]
 
 
 def test_a_feed_whose_episodes_the_file_holds_under_another_feed_gave_episodes_and_nothing_is_kept_for_it(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:

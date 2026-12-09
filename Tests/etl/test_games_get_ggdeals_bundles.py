@@ -489,6 +489,33 @@ def test_an_ordinary_error_is_logged_by_its_type_alone_too(root: Path, caplog: p
     assert all(record.exc_info is None for record in caplog.records)
 
 
+CUT = '[{"title": "Kept from the run bef'  # the file of the run before, cut where a run died while writing: not JSON
+HOW_IT_IS_READ = "The file of the run before could not be read whole (JSONDecodeError: "  # how the helper of the trackers says it, up to what the decoder says
+ENDS_HERE = "the run ends here and leaves the file as it is"
+
+
+def test_a_file_of_the_run_before_that_cannot_be_read_fails_the_run_before_any_request_and_leaves_the_file(root: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-496. ``first_detected_at`` is what only the file of the run before holds. Until 2026-12-09 a file that could not be read gave no record, with no line,
+    and the run wrote the file again from what it read: every bundle only the file held was lost with its date, and the run ended well.
+
+    The file is read before anything is asked or written: the run ends with the exit code 1, the helper of the trackers says how in one line at
+    ERROR, the wrapper logs the type alone as for every error of its own, and the file stays as it was. Each way a file cannot be read whole
+    is proven once for every tracker in ``Tests/etl/test_unreadable_previous_file.py``."""
+    calls = answer(monkeypatch, "[]")
+    previous = root / "data" / "games" / FILE
+    previous.write_text(CUT, encoding="utf-8")
+
+    excinfo = _run_failing(monkeypatch, caplog)
+
+    assert excinfo.value.code == 1
+    assert calls == []  # nothing is asked: the file is read first
+    lines = _error_lines(caplog)
+    assert len(lines) == 2 and lines[0].startswith(HOW_IT_IS_READ) and lines[0].endswith(ENDS_HERE), lines
+    assert lines[1] == "GG.deals bundles ETL failed: ETLError"
+    assert previous.read_text(encoding="utf-8") == CUT
+    assert sorted(path.name for path in (root / "data" / "games").iterdir()) == [FILE]  # nothing half is left next to it
+
+
 # --- The run and its exit code ---
 @pytest.mark.parametrize(
     ("status", "line"),

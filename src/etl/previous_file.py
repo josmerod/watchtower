@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+from os import PathLike
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +55,9 @@ def _every_record(data: Any, each: type | None) -> bool:
     return all(isinstance(record, each) for record in (data.values() if isinstance(data, dict) else data))
 
 
-def read_previous(path: Path | str, *, what: str, shape: type | tuple[type, ...], logger: logging.Logger, each: type | None = None, etl_name: str | None = None, phase: str | None = None) -> Any | None:
+def read_previous(
+    path: Path | str | PathLike[str], *, what: str, shape: type | tuple[type, ...], logger: logging.Logger, each: type | None = None, etl_name: str | None = None, phase: str | None = None
+) -> Any | None:
     """The JSON of ``path``, the file of the run before, whole; None when the file is missing.
 
     A file that is there and cannot be read whole ends the run before anything is written: cut, not JSON, not UTF-8,

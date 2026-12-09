@@ -25,6 +25,7 @@ import pytest
 
 import src.etl.base as etl_base
 from src.config.settings import get_settings
+from src.etl.games import games_tracker_common as common
 from src.etl.previous_file import ENDS_HERE
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
@@ -176,6 +177,52 @@ def opensource_projects(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     return Reader("opensource-projects", etl._read_latest, etl.output_dir / "latest.json", etl.logger.name, "list of records", "list", None, {"etl_name": "open_source_intelligence", "phase": "extract"}, ({}, []))  # the file holds entries that are no record by design (T-164): no class for them
 
 
+# --- the trackers of games, the registry of packages, the two feeds that keep what a feed gave before ---#
+
+
+TRACKERS = {  # the id of the row: the module of the tracker
+    "eshop_jp_deals": "games_get_eshop_jp",
+    "fanatical_deals": "games_get_fanatical",
+    "ggdeals_bundles": "games_get_ggdeals_bundles",
+    "gift_card_deals": "games_get_gift_cards",
+    "isthereanydeal_deals": "games_get_isthereanydeal_api",
+    "key_shop_deals": "games_get_key_shops",
+}
+
+
+def tracker(root: Path, monkeypatch: pytest.MonkeyPatch, script: str) -> Reader:
+    """One of the six trackers of games: each reads through the one helper of the package, by the name of its output."""
+    module = importlib.import_module(f"src.etl.games.{script}")
+    monkeypatch.setattr(common, "get_project_root", lambda: str(root))
+    return Reader(module.OUTPUT_NAME, lambda: common.previous_records(module.OUTPUT_NAME), Path(common.tracker_paths(module.OUTPUT_NAME)[0]), common.logger.name, "list of records", "list", "dict", {}, [])
+
+
+def package_registry(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The rows of the registries that gave none in a run are kept from the latest file: it is read before the dated copy is written."""
+    module = importlib.import_module("src.etl.expanded.package_registry_etl")
+    etl = module.PackageRegistryETL(max_retries=0)
+    latest = etl.output_dir / "packages_latest.json"
+    return Reader("package-registry", lambda: etl._kept_rows([{"registry": "npm"}], latest), latest, etl.logger.name, "list of rows", "list", "dict", {"etl_name": "package_registry", "phase": "load"}, [])
+
+
+def podcasts(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The episodes of a feed that gave none are kept through the helper of ``_feed``: the script hands it its own logger. A missing file is the first
+    run, and the helper warns then that nothing was kept (T-438): that first run is proven where the helper is tested."""
+    module = importlib.import_module("src.etl.news.news_get_podcasts")
+    monkeypatch.setattr(module, "get_project_root", lambda: str(root))
+    latest = Path(root, module.OUTPUT_DIR, module.LATEST_FILE)
+    return Reader("podcasts", lambda: module.keep_missing_feeds([], ["A feed"]), latest, module.logger.name, "list of episodes", "list", "dict", {}, None)
+
+
+def selfhosted(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The entries of a feed that gave nothing are kept through the helper of ``_feed``: the script hands it its own logger. A missing file is the first
+    run, and the helper warns then that nothing was kept (T-438): that first run is proven where the helper is tested."""
+    module = importlib.import_module("src.etl.news.news_get_selfhosted")
+    monkeypatch.setattr(module, "get_project_root", lambda: str(root))
+    latest = Path(root, module.OUTPUT_DIR, module.LATEST_FILE)
+    return Reader("selfhosted", lambda: module.keep_missing_feeds([], {"A feed": "down"}), latest, module.logger.name, "list of entries", "list", "dict", {}, None)
+
+
 BUILDERS: dict[str, Callable[..., Reader]] = {
     "pluralsight": pluralsight,
     "gumroad": gumroad,
@@ -188,6 +235,15 @@ BUILDERS: dict[str, Callable[..., Reader]] = {
     "valencia-events": valencia_events,
     "valencia-stamps": valencia_stamps,
     "opensource-projects": opensource_projects,
+    "eshop_jp_deals": lambda root, monkeypatch: tracker(root, monkeypatch, TRACKERS["eshop_jp_deals"]),
+    "fanatical_deals": lambda root, monkeypatch: tracker(root, monkeypatch, TRACKERS["fanatical_deals"]),
+    "ggdeals_bundles": lambda root, monkeypatch: tracker(root, monkeypatch, TRACKERS["ggdeals_bundles"]),
+    "gift_card_deals": lambda root, monkeypatch: tracker(root, monkeypatch, TRACKERS["gift_card_deals"]),
+    "isthereanydeal_deals": lambda root, monkeypatch: tracker(root, monkeypatch, TRACKERS["isthereanydeal_deals"]),
+    "key_shop_deals": lambda root, monkeypatch: tracker(root, monkeypatch, TRACKERS["key_shop_deals"]),
+    "package-registry": package_registry,
+    "podcasts": podcasts,
+    "selfhosted": selfhosted,
 }
 
 

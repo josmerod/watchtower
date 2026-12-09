@@ -6,6 +6,9 @@ reports it, and the file of the previous run stays where the dashboard reads it.
 that is not the one a parser reads ends the run the same way (``SourceError``): only a listing that is whole
 and holds no offer is an empty run, which keeps the previous file too.
 
+The file of the run before is read whole before a tracker asks its site, and one that is there and cannot be
+read whole ends the run with its error: ``first_detected_at`` is what only that file holds (T-496).
+
 A key-shop deal has one shape whoever sells it (``key_shop_record``): this shop, Fanatical, IsThereAnyDeal.
 Fanatical and IsThereAnyDeal need a key the user opts into; without it their run skips, and
 ``note_run_without_key`` says so in one line.
@@ -27,6 +30,7 @@ import pandas as pd
 import requests
 from pydantic import ValidationError
 
+from src.etl.previous_file import read_previous
 from src.models.price_tracker import KeyShopDeal
 from src.utils.file_system import ensure_directories, get_project_root
 from src.utils.logging import get_logger
@@ -165,16 +169,17 @@ def tracker_paths(name: str) -> tuple[str, str]:
 
 
 def previous_records(name: str) -> list[dict[str, Any]]:
-    """The records of the previous run, [] when the file does not exist or cannot be read."""
+    """The records of the file of the run before, by tracker; [] when there is no file yet.
+
+    ``first_detected_at`` is what only that file holds: a file that is there and cannot be read whole ends the reading with its error
+    before anything is asked or written (T-496). Until 2026-12-09 it gave nothing, with no line, and the run wrote the file again with
+    every record detected anew.
+
+    Raises:
+        ETLError: The file of the run before is there and cannot be read whole.
+    """
     json_path, _ = tracker_paths(name)
-    try:
-        with open(json_path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return []
-    if not isinstance(data, list):
-        return []
-    return [row for row in data if isinstance(row, dict)]
+    return read_previous(json_path, what="list of records", shape=list, each=dict, logger=logger) or []
 
 
 def note_run_without_key(what: str, env_key: str, output_name: str) -> None:

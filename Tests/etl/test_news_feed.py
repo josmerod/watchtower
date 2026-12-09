@@ -16,6 +16,8 @@ import pytest
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import _feed
 from src.etl.news import news_get_gooddevs, news_get_kdnuggets, news_get_thenewstack
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.utils.datetime_utils import zone_name_as_offset
 
 RFC = "%a, %d %b %Y %H:%M:%S %z"
@@ -189,8 +191,8 @@ def test_good_devs_keeps_the_user_agent_of_feedparser() -> None:
 LOG = logging.getLogger("news_feed.test.kept")  # a logger of the test: the helper writes through the logger it is given
 
 THE_ETLS = {  # the two ETLs that keep what a feed had in the previous file, by the word they give one record: the plural they give more, and the words of their lines
-    "entry": {"records": "entries", "why": "the feed could not be read in this run", "could_not_read": "Could not read the previous file to keep the entries of a feed that is down"},
-    "episode": {"records": "episodes", "why": "the feed gave no episode in this run", "could_not_read": "Could not read the previous file to keep the episodes of a feed that gives none"},
+    "entry": {"records": "entries", "why": "the feed could not be read in this run"},
+    "episode": {"records": "episodes", "why": "the feed gave no episode in this run"},
 }
 
 HOW_MANY = [  # how many records of the feed the previous file holds, and the warning that says what was kept of it
@@ -217,32 +219,54 @@ def _lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [record.getMessage() for record in caplog.records if record.name == LOG.name]
 
 
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as refused:
+        json.loads(text)
+    return str(refused.value)
+
+
 def _keep(missing: dict[str, str], path: Path, record: str, caplog: pytest.LogCaptureFixture) -> dict[str, list[dict[str, Any]]]:
-    """Call the helper as the ETL that says ``record`` calls it, and keep every warning it writes."""
+    """Call the helper as the ETL that says ``record`` calls it, and keep every line it writes."""
     with caplog.at_level(logging.WARNING, logger=LOG.name):
-        return _feed.kept_of_missing_feeds(missing, path, by="source", record=record, records=THE_ETLS[record]["records"], could_not_read=THE_ETLS[record]["could_not_read"], logger=LOG)
+        return _feed.kept_of_missing_feeds(missing, path, by="source", record=record, records=THE_ETLS[record]["records"], logger=LOG)
 
 
 def test_the_previous_file_is_not_read_while_no_feed_is_missing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """Nothing missing: nothing is kept, and the file is not opened. A folder stands for it: opened, it would fail, and a warning would say so."""
+    """Nothing missing: nothing is kept, and the file is not opened. A folder stands for it: opened, it would fail, and the reading would end with an error."""
     assert _keep({}, tmp_path, "episode", caplog) == {}
     assert _lines(caplog) == []
 
 
 def test_each_missing_feed_gets_what_the_previous_file_holds_of_it_as_it_is_there(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """The records of each feed of ``missing`` as the file holds them, dates and all; what is not a record gives nothing. They come back by feed, in the order of
-    ``missing``, each feed of it with its key, and one warning per feed says what was kept and why the feed gave nothing."""
-    holds = [_record("A feed", 1), _record("Another feed", 1), "a line of text", None, 3, _record("A feed", 2)]
-    path = _previous_file(tmp_path, holds)
+    """The records of each feed of ``missing`` as the file holds them, dates and all. They come back by feed, in the order of ``missing``, each feed of it with
+    its key, and one warning per feed says what was kept and why the feed gave nothing."""
+    holds = [_record("A feed", 1), _record("Another feed", 1), _record("A feed", 2)]
 
-    kept = _keep({"A feed": "why it gave nothing", "Another feed": "why it gave nothing too", "A feed never seen": "why"}, path, "episode", caplog)
+    kept = _keep({"A feed": "why it gave nothing", "Another feed": "why it gave nothing too", "A feed never seen": "why"}, _previous_file(tmp_path, holds), "episode", caplog)
 
-    assert kept == {"A feed": [holds[0], holds[5]], "Another feed": [holds[1]], "A feed never seen": []}
+    assert kept == {"A feed": [holds[0], holds[2]], "Another feed": [holds[1]], "A feed never seen": []}
     assert _lines(caplog) == [
         "Kept 2 episodes of A feed from the previous file: why it gave nothing",
         "Kept 1 episode of Another feed from the previous file: why it gave nothing too",
         "Kept nothing of A feed never seen from the previous file: why, and the file held none of its episodes",
     ]
+
+
+@pytest.mark.parametrize("record", sorted(THE_ETLS))
+def test_a_previous_file_that_holds_a_record_of_another_kind_among_the_rest_ends_the_reading(tmp_path: Path, caplog: pytest.LogCaptureFixture, record: str) -> None:
+    """T-496. A list with a string among its records is not the file an ETL of this project writes. Until 2026-12-09 such an entry gave nothing and the rest was read."""
+    words = THE_ETLS[record]
+    held = json.dumps([_record("A feed", 1), "a line of text", None, 3, _record("A feed", 2)]).encode("utf-8")
+    path = _previous_file(tmp_path, held)
+
+    with pytest.raises(ETLError) as caught:
+        _keep({"A feed": words["why"]}, path, record, caplog)
+
+    reason = f"The file of the run before could not be read whole (ValueError: the file holds no list of {words['records']}): the run ends here and leaves the file as it is"
+    assert error_text(caught.value) == f"ETLError: {reason}"
+    assert _lines(caplog) == [reason]  # one line at ERROR, and no feed says that nothing was kept
+    assert path.read_bytes() == held
 
 
 @pytest.mark.parametrize("record", sorted(THE_ETLS))
@@ -270,24 +294,21 @@ def test_with_no_previous_file_nothing_is_kept_and_the_line_says_that_there_was_
     assert _lines(caplog) == [f"Kept nothing of A feed from the previous file: {words['why']}, and the file held none of its {words['records']}"]
 
 
-UNREADABLE = [  # (the bytes of a previous file that cannot be read, what says why: the type of the error alone, or that it holds no list)
-    (b'[{"title": "half of a', "JSONDecodeError"),
-    (b'{"records": []}', "the file holds no list of {records}"),
-]
-
-
 @pytest.mark.parametrize("record", sorted(THE_ETLS))
-@pytest.mark.parametrize(("content", "why"), UNREADABLE, ids=["not JSON", "not a list"])
-def test_a_previous_file_that_cannot_be_read_gives_nothing_and_is_said_before_the_feeds(tmp_path: Path, caplog: pytest.LogCaptureFixture, record: str, content: bytes, why: str) -> None:
-    """A file that cannot be read gives nothing, and a warning says so by its cause, with the words the ETL has always used (T-397, T-410). Then each feed says that
-    nothing was kept: the run goes on with what it read."""
+@pytest.mark.parametrize("cut", [b'[{"title": "half of a'], ids=["not JSON"])
+def test_a_previous_file_that_cannot_be_read_ends_the_reading_with_an_error_before_any_feed_is_answered(tmp_path: Path, caplog: pytest.LogCaptureFixture, record: str, cut: bytes) -> None:
+    """T-496. The file of the run before is cut where a run died while writing, or holds JSON that is no list of records. Until 2026-12-09 it gave nothing, a
+    warning said so, and the run went on: the records a feed had in the file were left out of the next one until the feed gave some again. The reading ends
+    with ``ETLError``: one line at ERROR says how, no feed says that nothing was kept, and the file stays as it is."""
     words = THE_ETLS[record]
-    path = _previous_file(tmp_path, content)
+    for held, how in ((cut, f"JSONDecodeError: {_what_the_decoder_says(cut.decode('utf-8'))}"), (json.dumps({"records": []}).encode("utf-8"), f"ValueError: the file holds no list of {words['records']}")):
+        path = _previous_file(tmp_path, held)
+        caplog.clear()
 
-    kept = _keep({"A feed": words["why"]}, path, record, caplog)
+        with pytest.raises(ETLError) as caught:
+            _keep({"A feed": words["why"]}, path, record, caplog)
 
-    assert kept == {"A feed": []}
-    assert _lines(caplog) == [
-        f"{words['could_not_read']}: {why.format(records=words['records'])}",
-        f"Kept nothing of A feed from the previous file: {words['why']}, and the file held none of its {words['records']}",
-    ]
+        reason = f"The file of the run before could not be read whole ({how}): the run ends here and leaves the file as it is"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        assert _lines(caplog) == [reason]
+        assert path.read_bytes() == held

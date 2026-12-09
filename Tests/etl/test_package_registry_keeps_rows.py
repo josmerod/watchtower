@@ -19,6 +19,7 @@ import pytest
 import requests
 
 from src.etl.expanded import package_registry_etl as module
+from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 
 KEYWORD = "made-up"  # one keyword: one request per registry that searches
@@ -191,26 +192,45 @@ def test_a_first_run_with_a_registry_down_has_nothing_to_keep(monkeypatch: pytes
     assert _said(caplog, etl, "Kept ") == []
 
 
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as refused:
+        json.loads(text)
+    return str(refused.value)
+
+
 @pytest.mark.parametrize(
-    ("text", "ends_with"),
-    [("{", "JSONDecodeError"), (json.dumps({"packages": []}), "it holds no list of rows")],
-    ids=["not JSON", "not a list"],
+    ("held", "way"),
+    [
+        (b'[{"package_id": "kept", "registry": "n', "cut"),  # cut where a run died while writing
+        (json.dumps({"packages": []}).encode("utf-8"), "shape"),  # JSON, and not the shape of the file
+        (json.dumps([{"package_id": "kept", "registry": "npm"}, "a string of another kind"]).encode("utf-8"), "record"),  # a list with a record of another kind among the rest
+    ],
+    ids=["not JSON", "not a list", "a record of another kind"],
 )
-def test_a_previous_file_that_cannot_be_read_gives_nothing_and_says_it(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, text: str, ends_with: str
+def test_a_previous_file_that_cannot_be_read_ends_the_run_with_error_before_anything_is_written(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, held: bytes, way: str
 ) -> None:
-    """The file of the run before cannot be read, and npm is down: nothing is kept, so the latest file holds the rows read alone. One warning names the
-    file by its name and says why it could not be read: the class of the error, never its message. The run ends well: the other registries answered."""
+    """The file of the run before cannot be read, and npm is down. Until T-496 nothing was kept, a warning said so, and the run ended well: the dated copy was
+    written, and the latest file was written again without the rows npm gave before, which are nowhere else. The file is read first now: the run ends with
+    ``ETLError`` before anything is written, the damaged file stays byte for byte, no dated copy of the run appears, and nothing says a row was kept."""
     before, _ = _run(monkeypatch, _answers(BEFORE, OLD), FIRST)
-    (before.output_dir / "packages_latest.json").write_text(text, encoding="utf-8")
+    latest = before.output_dir / "packages_latest.json"
+    metrics = (before.output_dir / "packages_metrics.json").read_bytes()
+    latest.write_bytes(held)
 
-    with caplog.at_level(logging.WARNING):
-        etl, _ = _run(monkeypatch, {**_answers(NOW, NEW), "npm": DOWN}, SECOND)
+    with caplog.at_level(logging.WARNING), pytest.raises(ETLError) as caught:
+        _run(monkeypatch, {**_answers(NOW, NEW), "npm": DOWN}, SECOND)
 
-    assert _registries_of(_latest(etl)) == {"pypi", "crates_io"}
-    said = _said(caplog, etl, "Could not read the previous packages_latest.json")
-    assert len(said) == 1 and said[0].endswith(ends_with), said
-    assert _said(caplog, etl, "Kept ") == []
+    how = f"JSONDecodeError: {_what_the_decoder_says(held.decode('utf-8'))}" if way == "cut" else "ValueError: the file holds no list of rows"
+    said = f"The file of the run before could not be read whole ({how}): the run ends here and leaves the file as it is"
+    assert error_text(caught.value) == f"ETLError: ETL process 'package_registry' failed: ETLError: {said}"
+    errors = [(record.getMessage(), record.exc_info) for record in caplog.records if record.name == before.logger.name and record.levelno == logging.ERROR and not record.getMessage().startswith("Failed to fetch from 'npm'")]
+    assert errors == [(said, None), (f"load failed after 1 attempt: ETLError: {said}", None)]
+    assert _said(caplog, before, "Kept ") == []
+    assert latest.read_bytes() == held
+    assert not list(latest.parent.glob(f"packages_{SECOND:%Y%m%d_%H%M}*.json"))  # nothing of this run was written before the reading ended
+    assert (latest.parent / "packages_metrics.json").read_bytes() == metrics
 
 
 def test_the_run_that_reads_no_registry_loads_nothing_and_the_third_in_a_row_fails(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

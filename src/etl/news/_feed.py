@@ -3,7 +3,6 @@
 Internal to ``src.etl.news``: a module imports from here instead of keeping a copy of the helper.
 """
 
-import json
 import logging
 import os
 from collections.abc import Mapping
@@ -16,6 +15,7 @@ import feedparser.http
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.etl.previous_file import read_previous
 from src.utils.datetime_utils import zone_name_as_offset
 
 # ---- The date of an entry ----
@@ -155,7 +155,6 @@ def kept_of_missing_feeds(
     by: str,
     record: str,
     records: str,
-    could_not_read: str,
     logger: logging.Logger,
 ) -> dict[str, list[dict[str, Any]]]:
     """For each feed that gave nothing in a run, the records the previous file holds of it, and one warning that says what was kept (T-413, T-438).
@@ -165,8 +164,9 @@ def kept_of_missing_feeds(
     all. One warning per feed names it by its name, never by its address, and says one of two things: how many were kept and
     why the feed gave nothing; or that nothing was kept, why the feed gave nothing, and that the previous file held none of it.
 
-    A previous file that cannot be read gives nothing, and a warning says so by its cause: a run that could read a feed does
-    not fail for it. The file is not read while ``missing`` is empty.
+    A previous file that is there and cannot be read whole ends the reading with ``ETLError`` before anything is written
+    (T-496): the records it holds of a feed that gave nothing are nowhere else, and the next file would go without them. No
+    file at all is the first run: nothing is kept, and each feed says so. The file is not read while ``missing`` is empty.
 
     Args:
         missing: Each feed that gave nothing in the run, by the name that names it in the log, with the words that end its
@@ -175,27 +175,17 @@ def kept_of_missing_feeds(
         by: The field of a record that names its feed.
         record: What the file holds, in the singular: ``"entry"`` or ``"episode"``, the word of the line when one was kept.
         records: The same in the plural, ``"entries"`` or ``"episodes"``: the word of the other lines.
-        could_not_read: How the warning of a previous file that cannot be read begins, as the ETL writes it, up to the
-            colon.
         logger: The logger of the ETL: the warnings go out under its name.
 
     Returns:
         The records kept, by feed, in the order of ``missing``; each feed of ``missing`` has its key.
+
+    Raises:
+        ETLError: The previous file is there and cannot be read whole.
     """
     if not missing:
         return {}
-    previous: Any = []
-    try:
-        with open(previous_file, encoding="utf-8") as handle:
-            previous = json.load(handle)
-    except FileNotFoundError:
-        pass  # the first run: nothing to keep
-    except (OSError, ValueError) as exc:
-        # The type of the error alone (T-397).
-        logger.warning(f"{could_not_read}: {type(exc).__name__}")
-    if not isinstance(previous, list):
-        logger.warning(f"{could_not_read}: the file holds no list of {records}")
-        previous = []
+    previous = read_previous(previous_file, what=f"list of {records}", shape=list, each=dict, logger=logger) or []
     kept: dict[str, list[dict[str, Any]]] = {}
     for feed, why in missing.items():
         kept[feed] = [item for item in previous if isinstance(item, dict) and item.get(by) == feed]

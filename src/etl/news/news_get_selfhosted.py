@@ -47,8 +47,6 @@ LATEST_FILE = "selfhosted_latest.json"
 # How the warning of a feed that gave nothing ends, by the way it gave nothing (T-413).
 COULD_NOT_BE_READ = "the feed could not be read in this run"
 GAVE_NO_ENTRY = "the feed gave no entry in this run"
-# How the warning of a previous file that cannot be read begins.
-COULD_NOT_READ_PREVIOUS = "Could not read the previous file to keep the entries of a feed that is down"
 
 
 def fetch_selfhosted_feed(missing: dict[str, str] | None = None) -> list[dict[str, Any]]:
@@ -153,8 +151,10 @@ def keep_missing_feeds(entries: list[dict[str, Any]], missing: dict[str, str]) -
     A feed that was down, or that answered with no entry, took its entries out of the file until it gave entries again,
     and the run ended well. Each platform of ``missing`` now gives the entries it has in the previous
     ``selfhosted_latest.json``, as they are there, dates and all. One warning per feed names it and says how many were
-    kept, or that the previous file held none of them (T-438): never the address of the feed. The previous file is not
-    read while ``missing`` is empty. The reading and the warnings are those of the helper of the family.
+    kept, or that the previous file held none of them (T-438): never the address of the feed. A previous file that is
+    there and cannot be read whole ends the run with its error before anything is written: the entries it holds of a
+    feed that gave nothing are nowhere else (T-496). The previous file is not read while ``missing`` is empty. The
+    reading and the warnings are those of the helper of the family.
 
     Args:
         entries: The entries that were read.
@@ -162,11 +162,14 @@ def keep_missing_feeds(entries: list[dict[str, Any]], missing: dict[str, str]) -
 
     Returns:
         ``entries`` with the kept ones, newest first: an entry without a readable date sorts last.
+
+    Raises:
+        ETLError: The previous file is there and cannot be read whole.
     """
     if not missing:
         return entries
     previous_file = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
-    kept = kept_of_missing_feeds(missing, previous_file, by="platform", record="entry", records="entries", could_not_read=COULD_NOT_READ_PREVIOUS, logger=logger)
+    kept = kept_of_missing_feeds(missing, previous_file, by="platform", record="entry", records="entries", logger=logger)
     entries = entries + [entry for its in kept.values() for entry in its]
     # Newest first across feeds; entries without a parseable date sort last.
     entries.sort(key=lambda e: e.get("published") or "", reverse=True)
