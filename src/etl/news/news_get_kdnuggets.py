@@ -12,6 +12,10 @@ status, or the class of the exception: never the address) and ends the run; the
 previous files are kept. A connection error, a timeout, a 429 and a 5xx are
 tried again; any other 4xx, and an answer that carries a challenge, are not.
 
+When the server answers the address with its check of the browser (T-500), a page
+that asks for a proof of work in JavaScript, the feed is read through the Chromium
+of the image: it answers the check, and the same address then answers it the feed.
+
 Usage:
     python src/etl/news/news_get_kdnuggets.py
 
@@ -27,6 +31,9 @@ from typing import Any
 
 import feedparser
 import requests
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 # Add the project root to the path to ensure imports work correctly
 from src.etl.news._feed import HEADERS, REQUEST_TIMEOUT, TRANSIENT_ERRORS, host, parse, refusal
@@ -109,6 +116,9 @@ class KDnuggetsFeedUnavailable(RuntimeError):
 def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> feedparser.FeedParserDict:
     """The feed at ``url``: one request per attempt, ``retry_delay`` seconds between two, ``max_retries`` attempts at most.
 
+    An answer that is the page of the check of the browser (T-500) is not a cause to try again: a plain client never gets
+    past it. The feed is then read through the Chromium of the image, once.
+
     Args:
         url: The address of the feed. It is asked for and never logged.
         label: What names the feed in the log: its host.
@@ -131,10 +141,17 @@ def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> fee
         except requests.RequestException as exc:
             cause, again = type(exc).__name__, False
         else:
-            verdict = refusal(response)
-            if verdict is None:
-                return parse(response)
-            cause, again = verdict
+            if browser_check(response):
+                logger.warning(f"{label} answers with its check of the browser: reading the feed through the browser")
+                through = _feed_through_the_browser(url, label)
+                if not isinstance(through, str):
+                    return through
+                cause, again = through, False
+            else:
+                verdict = refusal(response)
+                if verdict is None:
+                    return parse(response)
+                cause, again = verdict
         if not again or attempt == max_retries:
             break
         logger.warning(f"Attempt {attempt}/{max_retries} failed for {label}: {cause}; trying again in {retry_delay} seconds")
@@ -142,6 +159,100 @@ def _fetch_feed(url: str, label: str, max_retries: int, retry_delay: int) -> fee
     logger.error(f"Error fetching {label} after {attempt} attempt{'s' if attempt > 1 else ''}: {cause}")
     # Raised outside the ``except``: the exception of the library quotes the address, and it is not chained to this one
     raise KDnuggetsFeedUnavailable(f"{label}: {cause}")
+
+
+# ---- The check of the browser (T-500) ----
+#
+# From the cycle of 15:25 CET of 2026-12-08 to the one of 22:09, the server answered the address of production with an HTTP 403 whose page
+# asks for a proof of work in JavaScript, while the same request from another network was answered the feed. A plain client never
+# answers it: the Chromium of the image does, and the same address then answers it the feed.
+CHECK_MARK = b"HASHCASH_CONFIG"  # the script of the configuration of the check opens the page
+CHECKED_BYTES = 4000  # of the answer, where the page of the check holds its script
+# What ``wait_for_function`` waits for: true once the page of the check is gone, because the browser answered it and the page moved on,
+# or because it never was there.
+CHECK_ANSWERED = "() => !document.documentElement.outerHTML.includes('HASHCASH_CONFIG')"
+NAVIGATION_TIMEOUT_MS = 60000
+CHECK_TIMEOUT_MS = 30000  # the proof of work takes about two seconds; past this, the address is asked for again as it is
+
+
+def browser_check(response: requests.Response) -> bool:
+    """Whether an answer is the page of the check of the browser (T-500), known by its script and whatever its status."""
+    return CHECK_MARK in response.content[:CHECKED_BYTES]
+
+
+def _open(page: Page, url: str) -> requests.Response:
+    """What the browser is answered at ``url``, in the shape the plain client hands to ``refusal`` and ``parse``.
+
+    Args:
+        page: The page of the browser that asks.
+        url: The address of the feed. It is asked for and never logged.
+
+    Returns:
+        The status, the headers and the bytes of the navigation.
+
+    Raises:
+        PlaywrightError: The page could not be opened, or its answer could not be read.
+    """
+    navigation = page.goto(url, timeout=NAVIGATION_TIMEOUT_MS)
+    if navigation is None:  # a navigation inside the same document: no answer comes back
+        raise PlaywrightError("The page was answered no response")
+    response = requests.Response()
+    response.status_code = navigation.status
+    response.headers.update(navigation.headers)
+    response._content = navigation.body()  # the bytes as they came: there is no socket behind this answer to read them from
+    response.url = url
+    return response
+
+
+def _feed_through_the_browser(url: str, label: str) -> feedparser.FeedParserDict | str:
+    """The feed at ``url``, read through the Chromium of the image, which answers the check of the server (T-500).
+
+    The browser opens the address under its own name. When it is answered the page of the check, the reading waits until the
+    page is gone and the address is opened again. That answer is judged as the answer of the plain client is (the same
+    refusals, and never a second chance), after the one of its own: the page of the check again. The browser is the Chromium
+    of the image alone: no remote browser is tried.
+
+    Args:
+        url: The address of the feed. It is opened and never logged.
+        label: What names the feed in the log: its host.
+
+    Returns:
+        The feed, parsed; or the cause of the failure, for the line of error that closes a failed run. The cause names a
+        status or the class of an error, never the address nor the message of an error of the browser.
+    """
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch(headless=True)
+        except PlaywrightError as exc:
+            # The first line of Playwright's message says what is missing. It can only name an executable of this machine: the
+            # launch never reaches the network.
+            reason = str(exc).partition("\n")[0]
+            named = f"{type(exc).__name__}: {reason}" if reason else type(exc).__name__
+            logger.warning(f"Could not launch the browser of the image ({named})")
+            return f"the browser of the image could not be launched ({type(exc).__name__})"
+        cause = ""
+        try:
+            page = browser.new_context().new_page()
+            response = _open(page, url)
+            if browser_check(response):
+                try:
+                    page.wait_for_function(CHECK_ANSWERED, timeout=CHECK_TIMEOUT_MS)
+                except PlaywrightTimeoutError:
+                    logger.warning(f"{label}: the check of the browser was not answered in {CHECK_TIMEOUT_MS // 1000} s")
+                response = _open(page, url)
+        except PlaywrightError as exc:
+            # What the browser says of a page it could not open quotes the address: the class of the error alone.
+            cause = f"the browser could not read the feed ({type(exc).__name__})"
+        finally:
+            browser.close()
+    if cause:
+        return cause
+    if browser_check(response):
+        return "the browser did not pass the check of the server"
+    verdict = refusal(response)
+    if verdict is not None:
+        return f"the browser was answered {verdict[0]}"
+    return parse(response)
 
 
 def process_kdnuggets_articles(

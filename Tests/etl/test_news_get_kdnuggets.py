@@ -7,8 +7,12 @@ exception: never the address) and ends the run, and the previous files are kept.
 5xx are tried again; any other 4xx, and an answer that carries a challenge, are not. A run that reads nothing still ends
 with an error (T-362 / T-363).
 
+When the server answers the address with its check of the browser (T-500), the feed is read through the Chromium of the
+image, as Uneed reads since T-362. The page of the check is a double: from the network of the developer the site answers
+the feed.
+
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test
-reads or writes a real ``data/``: the project root is ``tmp_path``.
+reads or writes a real ``data/``: the project root is ``tmp_path``. No test launches a browser: ``sync_playwright`` is faked.
 """
 
 from __future__ import annotations
@@ -18,12 +22,15 @@ import logging
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import feedparser
 import feedparser.http
 import pytest
 import requests
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_kdnuggets as etl
@@ -396,3 +403,258 @@ def test_the_line_of_an_article_that_cannot_be_processed_names_the_type_of_the_e
     lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name]
     assert lines == ["Error processing article: TypeError"]
     assert MARK not in "\n".join(record.getMessage() for record in caplog.records)
+
+# --- The check of the browser (T-500) ---------------------------------------------------------------------------------
+#
+# From the cycle of 15:25 CET of 2026-12-08 to the one of 22:09, the server answered the address of production with an HTTP 403 whose page
+# asks for a proof of work in JavaScript, while the same request from the network of the developer was answered the feed. A plain client
+# never answers it: the feed is read through the Chromium of the image, which does. The page is the double here, written after the first
+# words the container read on 2026-12-08 at 22:17 CET; nothing reproduces it for real. No test launches a browser: ``sync_playwright`` is
+# faked.
+#
+# What the browser is answered ends the reading as the answer of the plain client does: the feed, or a cause for the one line of error that
+# closes every failed run ("Error fetching <host> after 1 attempt: <cause>"). For one cause the browser is never asked twice.
+
+CHECK_PAGE = (
+    b'<!doctype html><html><head><title>Checking your browser...</title></head><body>Checking your browser... Javascript required'
+    b' <script>window.HASHCASH_CONFIG={prefix:"0000",minTime:1500,headline:"Checking your browser"};</script></body></html>'
+)
+CHECK_ANSWER = _Answer(CHECK_PAGE, 403, {"Content-Type": "text/html"})  # what the plain client is answered
+SAYS_THE_CHECK = f"{HOST} answers with its check of the browser: reading the feed through the browser"
+NOT_ANSWERED = f"{HOST}: the check of the browser was not answered in 30 s"
+NOT_PASSED = "the browser did not pass the check of the server"
+NOT_LAUNCHED = "the browser of the image could not be launched"
+NOT_READ = "the browser could not read the feed"
+
+
+class _Navigation:
+    """What ``page.goto`` hands back: the status, the headers and the bytes of what the page was answered."""
+
+    def __init__(self, status: int = 200, body: bytes = _rss(_story()), content_type: str = "application/rss+xml; charset=UTF-8") -> None:
+        self.status, self.headers, self._body = status, {"content-type": content_type}, body
+
+    def body(self) -> bytes:
+        return self._body
+
+
+THE_CHECK = _Navigation(403, CHECK_PAGE, "text/html")  # what the browser is answered first
+
+
+class _FakePage:
+    """A page of the browser: every navigation is answered with the next of ``answers`` (the last one repeats), and the check of the
+    browser is answered once the reading waited, unless ``answered`` is False. ``navigation_error`` fails every navigation."""
+
+    def __init__(self, *answers: _Navigation, answered: bool = True, navigation_error: Exception | None = None) -> None:
+        self.answers = list(answers) or [_Navigation()]
+        self.answered, self.navigation_error = answered, navigation_error
+        self.opened: list[tuple[str, int | None]] = []
+        self.waits: list[tuple[str, int | None]] = []
+
+    def goto(self, url: str, timeout: int | None = None) -> _Navigation:
+        self.opened.append((url, timeout))
+        if self.navigation_error is not None:
+            raise self.navigation_error
+        return self.answers[min(len(self.opened), len(self.answers)) - 1]
+
+    def wait_for_function(self, script: str, timeout: int | None = None) -> None:
+        self.waits.append((script, timeout))
+        if not self.answered:
+            raise PlaywrightTimeoutError("wait_for_function: Timeout 30000ms exceeded.")
+
+
+class _FakeBrowser:
+    """``p.chromium``: it launches unless ``launch_error`` is set, and gives the one page of the test."""
+
+    def __init__(self, page: _FakePage, launch_error: Exception | None = None) -> None:
+        self.page, self.launch_error, self.closed = page, launch_error, False
+
+    def launch(self, headless: bool = False) -> _FakeBrowser:
+        if self.launch_error is not None:
+            raise self.launch_error
+        return self
+
+    def new_context(self) -> SimpleNamespace:
+        return SimpleNamespace(new_page=lambda: self.page)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakePlaywright:
+    def __init__(self, browser: _FakeBrowser) -> None:
+        self.chromium = browser
+
+    def __enter__(self) -> _FakePlaywright:
+        return self
+
+    def __exit__(self, *exc_info: Any) -> bool:
+        return False
+
+
+def _browser(monkeypatch: pytest.MonkeyPatch, *answers: _Navigation, launch_error: Exception | None = None, **page: Any) -> _FakeBrowser:
+    """Make ``sync_playwright()`` answer a fake browser whose page is answered ``answers`` in order (the feed when there is none)."""
+    browser = _FakeBrowser(_FakePage(*answers, **page), launch_error)
+    monkeypatch.setattr(etl, "sync_playwright", lambda: _FakePlaywright(browser))
+    return browser
+
+
+def _said(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the ETL's logger said at WARNING or ERROR, in order."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname in ("WARNING", "ERROR")]
+
+
+def _failed_by(cause: str) -> list[str]:
+    """The two lines that close a run failed by ``cause``: the line of the fetch, and the one of the wrapper, which names the type (T-397)."""
+    return [f"Error fetching {HOST} after 1 attempt: {cause}", "Error in KDnuggets ETL process: KDnuggetsFeedUnavailable"]
+
+
+def test_the_check_of_the_browser_is_answered_by_the_browser_and_the_feed_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """The plain client is answered the page of the check: the browser opens the same address, waits until the page of the check is gone,
+    and opens it again; the feed of that second answer is the feed of the run."""
+    calls = _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, THE_CHECK, _Navigation())
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [call["url"] for call in calls] == [FEED] and sleeps == []  # the plain client asked once: that answer is not tried again
+    assert browser.page.opened == [(FEED, 60000)] * 2
+    assert browser.page.waits == [(etl.CHECK_ANSWERED, 30000)]
+    assert browser.closed
+    saved = json.loads((root / "data" / "kdnuggets" / "kdnuggets.json").read_text(encoding="utf-8"))
+    assert [article["title"] for article in saved] == ["A story"]
+    assert _said(caplog) == [SAYS_THE_CHECK]
+
+
+def test_a_browser_that_is_answered_the_feed_at_once_reads_it_and_waits_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server may not ask the browser what it asked the plain client: the first answer is the feed, and there is nothing to wait for."""
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, _Navigation())
+
+    assert [record[0] for record in records()] == ["A story"]
+    assert browser.page.opened == [(FEED, 60000)] and browser.page.waits == [] and browser.closed
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_Answer(_rss(_story())), _Answer(b"<html><body>no</body></html>", 403, {"Content-Type": "text/html"}), _Answer(b"<html><body>later</body></html>", 503, {"Content-Type": "text/html"})],
+    ids=["the feed", "a 403 that is not the check", "a 503"],
+)
+def test_the_browser_is_never_started_unless_the_server_answers_its_check(monkeypatch: pytest.MonkeyPatch, sleeps: list[float], answer: _Answer) -> None:
+    def never() -> None:
+        raise AssertionError("no browser is needed to read this answer")
+
+    monkeypatch.setattr(etl, "sync_playwright", never)
+    _serve(monkeypatch, answer)
+
+    if answer.status_code == 200:
+        etl.main()
+    else:
+        with pytest.raises(etl.KDnuggetsFeedUnavailable, match=f"HTTP {answer.status_code}"):
+            etl.main()
+
+
+@pytest.mark.parametrize(
+    ("second", "answered", "before"),
+    [(_Navigation(403, CHECK_PAGE, "text/html"), False, [SAYS_THE_CHECK, NOT_ANSWERED]), (_Navigation(200, CHECK_PAGE, "text/html"), True, [SAYS_THE_CHECK])],
+    ids=["never answered", "asked again"],
+)
+def test_a_check_the_browser_does_not_pass_ends_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, second: _Navigation, answered: bool, before: list[str]) -> None:
+    """The page of the check again after the wait, whatever its status: the run ends with that cause, and nothing of what the browser
+    said is chained to the error (its message quotes the address)."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, THE_CHECK, second, answered=answered)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.KDnuggetsFeedUnavailable, match=NOT_PASSED) as failure:
+        etl.main()
+
+    assert str(failure.value) == f"{HOST}: {NOT_PASSED}"
+    assert failure.value.__cause__ is None and failure.value.__context__ is None
+    assert browser.closed and len(browser.page.opened) == 2
+    assert _said(caplog) == [*before, *_failed_by(NOT_PASSED)]
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+def test_a_browser_that_cannot_be_launched_ends_the_run_and_says_why_on_its_first_line(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What a failed launch says can only name an executable of this machine: the first line of it is said, and the rest is not."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    _browser(monkeypatch, launch_error=PlaywrightError("Executable doesn't exist at /nowhere/chrome\nLooks like Playwright was installed incorrectly"))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.KDnuggetsFeedUnavailable) as failure:
+        etl.main()
+
+    assert str(failure.value) == f"{HOST}: {NOT_LAUNCHED} (Error)"
+    assert failure.value.__cause__ is None and failure.value.__context__ is None
+    assert _said(caplog) == [SAYS_THE_CHECK, "Could not launch the browser of the image (Error: Executable doesn't exist at /nowhere/chrome)", *_failed_by(f"{NOT_LAUNCHED} (Error)")]
+    _assert_kept(folder)
+
+
+def test_a_page_the_browser_cannot_open_ends_the_run_and_never_names_the_address(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What the browser says of a page it could not open quotes the address: the run ends with the class of its error alone."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, navigation_error=PlaywrightError(f"Page.goto: net::ERR_NAME_NOT_RESOLVED at {FEED}\nCall log:\n  - navigating to \"{FEED}\""))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.KDnuggetsFeedUnavailable) as failure:
+        etl.main()
+
+    assert str(failure.value) == f"{HOST}: {NOT_READ} (Error)"
+    assert failure.value.__cause__ is None and failure.value.__context__ is None
+    assert browser.closed and len(browser.page.opened) == 1 and browser.page.waits == []
+    assert _said(caplog) == [SAYS_THE_CHECK, *_failed_by(f"{NOT_READ} (Error)")]
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+def test_the_feed_the_browser_brings_is_read_as_the_plain_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through the browser as through the plain client: the content type settles the character set, and where the document came from
+    completes a relative link (the document of the golden test declares no encoding, and its first link is relative)."""
+    _serve(monkeypatch, CHECK_ANSWER)
+    _browser(monkeypatch, THE_CHECK, _Navigation(200, DOCUMENT))
+
+    assert records() == GOLDEN
+
+
+@pytest.mark.parametrize(
+    ("answer", "cause"),
+    [
+        (_Navigation(429, b"", "text/html"), "HTTP 429, rate limited"),
+        (_Navigation(403, b"<html><body>no</body></html>", "text/html"), "HTTP 403"),
+        (_Navigation(500, b"<html><body>later</body></html>", "text/html"), "HTTP 500"),
+        (_Navigation(200, b"<html><body>a page that is no feed</body></html>", "text/html"), "HTTP 200, Cloudflare challenge"),
+    ],
+    ids=["429", "403", "500", "a page that is no feed"],
+)
+def test_what_refuses_the_browser_ends_the_run_as_it_does_the_plain_client_and_is_never_tried_again(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], answer: _Navigation, cause: str) -> None:
+    """The same rules decide what the browser is answered; and the browser gets no second chance, not for a 429 nor a 5xx."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, THE_CHECK, answer)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.KDnuggetsFeedUnavailable) as failure:
+        etl.main()
+
+    assert str(failure.value) == f"{HOST}: the browser was answered {cause}"
+    assert browser.closed and len(browser.page.opened) == 2 and sleeps == []
+    assert _said(caplog) == [SAYS_THE_CHECK, *_failed_by(f"the browser was answered {cause}")]
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+def test_a_feed_without_entries_through_the_browser_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """As the plain client's: a feed that answered with nothing leaves nothing to try again, and a run that reads nothing is no success."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    _browser(monkeypatch, THE_CHECK, _Navigation(200, _rss()))
+
+    with pytest.raises(RuntimeError, match="KDnuggets ETL read nothing"):
+        etl.main()
+
+    _assert_kept(folder)
