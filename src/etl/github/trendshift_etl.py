@@ -63,6 +63,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.models.github import TrendshiftPeriod, TrendshiftRepoModel
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
@@ -390,24 +391,24 @@ def load_first_seen(paths: list[Path]) -> dict[str, datetime]:
 
     A repository on several files keeps its oldest sighting: it is one list
     of first detections per repository, not one per ranking. A missing file
-    contributes nothing. A broken one contributes nothing either, with a
-    warning: its repositories are then dated as detected now.
+    contributes nothing: the first run of that ranking.
+
+    A file that is there and cannot be read whole ends the reading with
+    ``ETLError``, before any ranking is asked and before any file is written
+    again (T-496): every file it reads is written again by the same run, and
+    a sighting is nowhere else. One line at ERROR names the file and says how
+    it could not be read. Until 2026-12-09 such a file contributed nothing,
+    with a warning, and its repositories were dated as detected now.
+
+    Raises:
+        ETLError: A file is there and cannot be read whole.
     """
     stamps: dict[str, datetime] = {}
     for path in paths:
-        if not path.exists():
-            continue
-        try:
-            previous = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            logger.warning(f"Could not read {path.name} to keep the first-seen dates ({exc})")
-            continue
-        if not isinstance(previous, list):
-            logger.warning(f"{path.name} is not a list of records: its first-seen dates are not kept")
+        previous = read_previous(path, what="list of records", shape=list, each=dict, logger=logger, which=path.name)
+        if previous is None:
             continue
         for record in previous:
-            if not isinstance(record, dict):
-                continue
             full_name, stamp = record.get("full_name"), _datetime_or_none(record.get("first_seen"))
             if isinstance(full_name, str) and full_name and stamp:
                 stamps[full_name] = min(stamps.get(full_name, stamp), stamp)
@@ -457,6 +458,8 @@ def run(now: datetime | None = None, periods: tuple[TrendshiftPeriod, ...] = FET
     Raises:
         RuntimeError: When not one ranking gave a repository list. Nothing
         was saved, and the previous files are left in place.
+        ETLError: When a previous file cannot be read whole (``load_first_seen``).
+        No ranking was asked and nothing was saved.
     """
     folder = Path(output_dir) if output_dir is not None else Path(get_project_root()) / "data" / "github"
     snapshot_at = now or datetime.now(UTC)

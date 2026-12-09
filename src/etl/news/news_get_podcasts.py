@@ -38,9 +38,8 @@ PODCAST_FEEDS: dict[str, str] = {
 }
 OUTPUT_DIR = os.path.join("data", "podcasts")
 LATEST_FILE = "podcasts_latest.json"
-# How the warning of a feed that gave no episode ends (T-413), and how the one of a previous file that cannot be read begins.
+# How the warning of a feed that gave no episode ends (T-413).
 GAVE_NO_EPISODE = "the feed gave no episode in this run"
-COULD_NOT_READ_PREVIOUS = "Could not read the previous file to keep the episodes of a feed that gives none"
 
 
 def get_podcast_episodes(max_retries: int = 3, retry_delay: int = 5, missing: list[str] | None = None) -> list[dict[str, Any]]:
@@ -150,8 +149,9 @@ def keep_missing_feeds(episodes: list[dict[str, Any]], missing: list[str]) -> li
     feed of ``missing`` now gives the episodes it has in the previous ``podcasts_latest.json``, as they are there, dates
     and all, in its place: the file goes by feed, in the order of ``PODCAST_FEEDS``, as every run. One warning per feed
     names it and says how many were kept, or that the previous file held none of them (T-438): never the address of the
-    feed. The previous file is not read while ``missing`` is empty. The reading and the warnings are those of the helper
-    of the family.
+    feed. A previous file that is there and cannot be read whole ends the run with its error before anything is written:
+    the episodes it holds of a feed that gave none are nowhere else (T-496). The previous file is not read while
+    ``missing`` is empty. The reading and the warnings are those of the helper of the family.
 
     Args:
         episodes: The episodes that were read, processed.
@@ -159,11 +159,14 @@ def keep_missing_feeds(episodes: list[dict[str, Any]], missing: list[str]) -> li
 
     Returns:
         ``episodes`` with the kept ones, by feed.
+
+    Raises:
+        ETLError: The previous file is there and cannot be read whole.
     """
     if not missing:
         return episodes
     previous_file = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
-    kept = kept_of_missing_feeds(dict.fromkeys(missing, GAVE_NO_EPISODE), previous_file, by="source", record="episode", records="episodes", could_not_read=COULD_NOT_READ_PREVIOUS, logger=logger)
+    kept = kept_of_missing_feeds(dict.fromkeys(missing, GAVE_NO_EPISODE), previous_file, by="source", record="episode", records="episodes", logger=logger)
     by_feed: dict[str, list[dict[str, Any]]] = {}
     for episode in episodes:
         by_feed.setdefault(str(episode.get("source")), []).append(episode)

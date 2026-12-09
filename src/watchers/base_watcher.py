@@ -54,7 +54,7 @@ class BaseWatcher(ABC):
         self.check_interval = check_interval
         self.max_retries = max_retries
         self.retry_delay = retry_delay
-        self.logger = get_logger(f"Watcher_{name}")
+        self.logger = get_logger(f"{type(self).__module__}.{name}")  # the path of the module of the watcher and its name (T-497)
 
         # Initialize paths using pathlib
         self.project_root = Path(get_project_root())

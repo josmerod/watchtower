@@ -20,6 +20,18 @@ from src.etl.benchmarks.openrouter_models_etl import (
     run,
     save_json,
 )
+from src.etl.previous_file import ENDS_HERE
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
+
+CUT = b'{"openai/gpt-5.2": "2026-08-28T00:00:00+0'  # the seen map, cut where a run died while writing: not JSON
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
 
 # Raw records captured from https://openrouter.ai/api/v1/models (2026-08-28),
 # trimmed to a representative subset. Pricing strings are per-token USD.
@@ -214,12 +226,25 @@ class TestLoadSeenMap:
         monkeypatch.setattr(etl, "get_data_dir", lambda: tmp_path)
         assert load_seen_map() == {}
 
-    def test_corrupt_file_returns_empty(self, tmp_path, monkeypatch):
+    def test_a_seen_map_that_cannot_be_read_ends_the_run_before_the_catalog_is_asked(self, tmp_path, monkeypatch, caplog):
+        """The first sightings are nowhere else once the map is written again: a run that cannot read it ends there, asks nothing and writes
+        nothing (T-496). The table of ``test_unreadable_previous_file.py`` proves the reading way by way."""
         from src.etl.benchmarks import openrouter_models_etl as etl
 
         monkeypatch.setattr(etl, "get_data_dir", lambda: tmp_path)
-        (tmp_path / "openrouter_seen_models.json").write_text("{not json", encoding="utf-8")
-        assert load_seen_map() == {}
+        (tmp_path / "openrouter_seen_models.json").write_bytes(CUT)
+        asked: list[int] = []
+        monkeypatch.setattr(etl, "fetch_models_catalog", lambda: asked.append(1) or list(RAW_CATALOG["data"]))
+        before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(ETLError) as caught:
+            run()
+
+        reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(CUT.decode('utf-8'))}): {ENDS_HERE}"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        assert [(record.levelno, record.getMessage()) for record in caplog.records] == [(logging.ERROR, reason)]
+        assert asked == []
+        assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 class TestFetchModelsCatalog:

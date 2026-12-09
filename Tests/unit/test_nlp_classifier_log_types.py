@@ -25,7 +25,7 @@ from src.utils import nlp_classifier
 from src.utils.nlp_classifier import NLTK_RESOURCES, NLPContentClassifier
 
 NAME = "made_up"
-LOGGER = f"NLP_{NAME}"
+LOGGER = f"{NLPContentClassifier.__module__}.{NAME}"  # read off the class, as it reads its own: the path of its module and the name (T-497)
 HOST = "example.invalid"  # made up
 KEY = "NOT-A-REAL-KEY"  # made up
 KEYED = f"https://{HOST}/packages/stopwords.zip?key={KEY}"  # the address of a package of the index, as an error of the request may quote it

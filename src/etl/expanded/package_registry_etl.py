@@ -9,12 +9,12 @@ Version: 1.0.0
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_frames, error_text
 from src.models.package_registry import (
     PackageMetricsModel,
@@ -408,11 +408,18 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         gave no row in this run as the file held them (``_kept_rows``, T-469): a registry that failed took its rows out of the
         file until a run read it again, and ``/api/v1/expanded``, which reads it, lost them.
 
+        The file of the run before is read first, before anything is written: one that is there and cannot be read whole ends
+        the load with its error, and no file of this run appears (T-496).
+
         Args:
             data: List of PackageModel instances.
         """
         # Convert to dicts
         packages_data = [pkg.model_dump(mode="json") for pkg in data]
+
+        # What the latest file holds of the registries that gave no row is read first: the file is rewritten below (T-469, T-496)
+        latest_file = self.output_dir / "packages_latest.json"
+        kept = self._kept_rows(packages_data, latest_file)
 
         # Generate timestamp
         timestamp = utc_now().strftime("%Y%m%d_%H%M%S")
@@ -422,8 +429,7 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         write_json_whole(main_file, packages_data)
 
         # Save latest file: what this run read, and what the file had of the registries that gave no row (T-469)
-        latest_file = self.output_dir / "packages_latest.json"
-        write_json_whole(latest_file, [*packages_data, *self._kept_rows(packages_data, latest_file)])
+        write_json_whole(latest_file, [*packages_data, *kept])
 
         # Save metrics
         metrics_file = self.output_dir / "packages_metrics.json"
@@ -445,8 +451,11 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
         is the last answer of each registry, not the sum of every answer.
 
         What was read alone decides whether a run fails: ``run()`` calls ``load()`` only with rows, so no kept row saves a run
-        that read nothing, and then the file stays as it was. A previous file that cannot be read gives nothing, and a warning
-        says so by the class of the error: a run that read the other registries does not fail for it.
+        that read nothing, and then the file stays as it was.
+
+        A file of the run before that is there and cannot be read whole ends the reading with ``ETLError``: going on would write
+        the latest file without the rows of the registries that gave no row, and those rows are nowhere else (T-496). Until
+        2026-12-09 such a file gave nothing, with a warning. No file at all is the first run: nothing to keep.
 
         Args:
             packages_data: The rows of this run, as the files take them.
@@ -454,21 +463,15 @@ class PackageRegistryETL(BaseETL[dict[str, Any], PackageModel]):
 
         Returns:
             The rows to keep, in the order of the file.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
         """
         read = {row.get("registry") for row in packages_data}
-        try:
-            with open(latest_file, encoding="utf-8") as handle:
-                previous = json.load(handle)
-        except FileNotFoundError:
+        previous = read_previous(latest_file, what="list of rows", shape=list, each=dict, logger=self.logger, etl_name=self.name, phase="load")
+        if previous is None:
             return []  # the first run: nothing to keep
-        except (OSError, ValueError) as e:
-            # The class of the error alone (T-410)
-            self.logger.warning(f"Could not read the previous {latest_file.name} to keep the rows of a registry that gave no row: {type(e).__name__}")
-            return []
-        if not isinstance(previous, list):
-            self.logger.warning(f"Could not read the previous {latest_file.name} to keep the rows of a registry that gave no row: it holds no list of rows")
-            return []
-        kept = [row for row in previous if isinstance(row, dict) and isinstance(row.get("registry"), str) and row["registry"] not in read]
+        kept = [row for row in previous if isinstance(row.get("registry"), str) and row["registry"] not in read]
         for registry in dict.fromkeys(row["registry"] for row in kept):
             count = sum(row["registry"] == registry for row in kept)
             self.logger.warning(f"Kept {count} row{'' if count == 1 else 's'} of {registry} from the previous file: the registry gave no row in this run")

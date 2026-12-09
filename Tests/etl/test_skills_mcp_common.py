@@ -14,7 +14,10 @@ import requests
 import tenacity
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
+from src.etl.previous_file import ENDS_HERE
 from src.etl.skills_mcp import common
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.skills_mcp import RankedItemModel
 from src.utils.retry import with_retry
 from Tests.etl.skills_mcp_support import SNAPSHOT
@@ -26,6 +29,21 @@ from Tests.etl.skills_mcp_support import retry_without_waiting as _retry_without
 from Tests.etl.skills_mcp_support import serve as _serve
 
 URL_A, URL_B = "https://example.test/a", "https://example.test/b"
+CUT = b'[{"title": "Kept from the run bef'  # cut where a run died while writing: not JSON
+HOW_IT_IS_READ = "The file of the run before (toy_a_latest.json) could not be read whole (JSONDecodeError: "  # the line of the day, without what the decoder says
+OLD_FILE = json.dumps([{"title": "the old file"}])  # what a previous ``_latest`` file holds: records, as the ETL writes them
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, with its bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
 
 class ToyModel(RankedItemModel):
@@ -216,17 +234,20 @@ class TestFirstSeen:
 
         assert stamps == {URL_A: SNAPSHOT - timedelta(days=3), URL_B: SNAPSHOT - timedelta(days=3)}
 
-    def test_a_broken_or_foreign_file_contributes_nothing(self, tmp_path: Path, caplog: pytest.LogCaptureFixture):
-        (tmp_path / "cut.json").write_text("[{", encoding="utf-8")
-        (tmp_path / "object.json").write_text(json.dumps({"items": []}), encoding="utf-8")
+    def test_a_file_that_cannot_be_read_ends_the_reading_and_names_it(self, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        """The table of ``test_unreadable_previous_file.py`` proves the reading way by way: here that the line names the file, which is one among the rankings'."""
+        odd = tmp_path / "object.json"
+        odd.write_text(json.dumps({"items": []}), encoding="utf-8")
 
-        with caplog.at_level(logging.WARNING, logger=common.logger.name):
-            assert common.load_first_seen([tmp_path / "cut.json", tmp_path / "object.json"]) == {}
+        with caplog.at_level(logging.WARNING, logger=common.logger.name), pytest.raises(ETLError) as caught:
+            common.load_first_seen([odd])
 
-        assert "Could not read cut.json" in caplog.text and "object.json is not a list of records" in caplog.text
+        reason = "The file of the run before (object.json) could not be read whole (ValueError: the file holds no list of records): the run ends here and leaves the file as it is"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        assert [record.getMessage() for record in caplog.records] == [reason]
 
     def test_a_record_without_a_url_or_a_date_is_skipped(self, tmp_path: Path):
-        (tmp_path / "x.json").write_text(json.dumps([{"first_seen": "2026-11-01T00:00:00Z"}, {"url": URL_A}, {"url": URL_B, "first_seen": "n/a"}, "a string"]), encoding="utf-8")
+        (tmp_path / "x.json").write_text(json.dumps([{"first_seen": "2026-11-01T00:00:00Z"}, {"url": URL_A}, {"url": URL_B, "first_seen": "n/a"}]), encoding="utf-8")
 
         assert common.load_first_seen([tmp_path / "x.json"]) == {}
 
@@ -257,7 +278,7 @@ class TestSaveRecords:
         assert latest.read_text(encoding="utf-8") == (tmp_path / "toy_a_20261201_060000.json").read_text(encoding="utf-8")
 
     def test_the_latest_copy_replaces_the_previous_one(self, tmp_path: Path):
-        (tmp_path / "toy_a_latest.json").write_text("[1]", encoding="utf-8")
+        (tmp_path / "toy_a_latest.json").write_text(OLD_FILE, encoding="utf-8")
 
         common.save_records([], "toy_a", tmp_path, now=SNAPSHOT)
 
@@ -355,16 +376,16 @@ class TestTheRunLoop:
 
     def test_an_unreachable_source_leaves_the_previous_file_alone(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         previous = tmp_path / "toy_a_latest.json"
-        previous.write_text("[1]", encoding="utf-8")
+        previous.write_text(OLD_FILE, encoding="utf-8")
         _serve(monkeypatch, requests.ConnectionError("down"))
 
         assert common.run_rankings((_toy("toy_a", URL_A),), source="example.test", now=SNAPSHOT, output_dir=tmp_path) == {"toy_a": 0}
-        assert previous.read_text(encoding="utf-8") == "[1]"
+        assert previous.read_text(encoding="utf-8") == OLD_FILE
 
     def test_a_challenge_served_with_a_server_error_leaves_the_previous_file_alone_and_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         """The reading still fails loudly: the ranking counts as not read, so a run that meets only challenges ends as one that read nothing."""
         previous = tmp_path / "toy_a_latest.json"
-        previous.write_text("[1]", encoding="utf-8")
+        previous.write_text(OLD_FILE, encoding="utf-8")
         calls = _serve(monkeypatch, _response("", 503, {"cf-mitigated": "challenge"}))
 
         written = common.run_rankings((_toy("toy_a", URL_A),), source="example.test", now=SNAPSHOT, output_dir=tmp_path)
@@ -372,27 +393,44 @@ class TestTheRunLoop:
         assert written == {"toy_a": 0}
         with pytest.raises(RuntimeError, match=r"example\.test ETL read nothing"):
             common.fail_if_nothing_read("example.test", written)
-        assert previous.read_text(encoding="utf-8") == "[1]"
+        assert previous.read_text(encoding="utf-8") == OLD_FILE
         assert [path.name for path in tmp_path.iterdir()] == ["toy_a_latest.json"]  # no snapshot of nothing
         assert len(calls) == 1
 
     def test_an_answer_that_carries_no_ranking_counts_as_a_refusal(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
         previous = tmp_path / "toy_a_latest.json"
-        previous.write_text("[1]", encoding="utf-8")
+        previous.write_text(OLD_FILE, encoding="utf-8")
         _serve(monkeypatch, _response("<html><h1>Moved</h1></html>"))
 
         with caplog.at_level(logging.WARNING, logger=common.logger.name):
             assert common.run_rankings((_toy("toy_a", URL_A),), source="example.test", now=SNAPSHOT, output_dir=tmp_path) == {"toy_a": 0}
 
         assert "carries no usable list: the page changed or is blocked" in caplog.text
-        assert previous.read_text(encoding="utf-8") == "[1]"
+        assert previous.read_text(encoding="utf-8") == OLD_FILE
 
     def test_an_empty_ranking_is_not_a_usable_answer_either(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        (tmp_path / "toy_a_latest.json").write_text("[1]", encoding="utf-8")
+        (tmp_path / "toy_a_latest.json").write_text(OLD_FILE, encoding="utf-8")
         _serve(monkeypatch, _response("[]"))
 
         assert common.run_rankings((_toy("toy_a", URL_A),), source="example.test", now=SNAPSHOT, output_dir=tmp_path) == {"toy_a": 0}
-        assert (tmp_path / "toy_a_latest.json").read_text(encoding="utf-8") == "[1]"
+        assert json.loads((tmp_path / "toy_a_latest.json").read_text(encoding="utf-8")) == [{"title": "the old file"}]
+
+    def test_a_previous_file_that_cannot_be_read_ends_the_run_before_any_ranking_is_asked(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        """The first sightings are nowhere else once the files are written again: the loop ends there, asks nothing and writes nothing (T-496).
+        The scripts of the package end through it, each with the wrapper of its own ``main()``."""
+        cut = tmp_path / "toy_a_latest.json"
+        cut.write_bytes(CUT)
+        before = _tree(tmp_path)
+        calls = _serve(monkeypatch, _response(json.dumps(ITEMS_A)))
+
+        with caplog.at_level(logging.WARNING, logger=common.logger.name), pytest.raises(ETLError) as caught:
+            common.run_rankings((_toy("toy_a", URL_A), _toy("toy_b", URL_B)), source="example.test", now=SNAPSHOT, output_dir=tmp_path)
+
+        reason = f"{HOW_IT_IS_READ}{_what_the_decoder_says(CUT.decode('utf-8'))}): {ENDS_HERE}"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        assert [(record.levelno, record.getMessage()) for record in caplog.records if record.name == common.logger.name] == [(logging.ERROR, reason)]
+        assert calls == []
+        assert _tree(tmp_path) == before
 
     def test_the_log_names_the_ranking_and_what_is_empty(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture):
         _serve(monkeypatch, _response(json.dumps(ITEMS_A)))

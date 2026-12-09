@@ -10,10 +10,11 @@ Each line says now what ``error_text`` says: the class of the error with its HTT
 error is a local one. The line that closes a failed run carries the frames of the error (``error_frames``) instead
 of a traceback, and the run fails as before.
 
-In the four ETLs that go on, only a local error reaches the line of ``main()`` today: the request error of that test
-is raised by a run of their own, to pin what the line says should one ever get there. The line of ``openalex_etl``
-is read in ``Tests/etl/test_openalex_etl.py`` with the fakes of that file, and the one of ``kaggle_etl`` in
-``Tests/etl/test_kaggle_etl.py``, at the end of its real flow.
+In the three ETLs that still go on, only a local error reaches the line of ``main()`` today: the request error of that
+test is raised by a run of their own, to pin what the line says should one ever get there. ``openalex_etl`` went on
+too until T-501 (2026-12-09): a concept that fails ends its reading now, the base class fails the run before anything
+is written, and what is said of it is read in ``Tests/etl/test_openalex_etl.py`` with the fakes of that file. The line
+of ``kaggle_etl`` is read in ``Tests/etl/test_kaggle_etl.py``, at the end of its real flow.
 
 Every address here is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``). No request
 leaves this file: the session of an ETL is replaced, or its class is, and the folders of an ETL go to the isolated

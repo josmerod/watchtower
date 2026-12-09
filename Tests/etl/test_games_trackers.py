@@ -368,6 +368,36 @@ def test_first_detected_at_survives_the_next_run(monkeypatch: pytest.MonkeyPatch
     assert all(r["first_detected_at"] == NOW and r["last_seen_at"] == LATER for r in records)
 
 
+CUT = '[{"title": "Kept from the run bef'  # the file of the run before, cut where a run died while writing: not JSON
+HOW_IT_IS_READ = "The file of the run before could not be read whole (JSONDecodeError: "  # how the helper of the trackers says it, up to what the decoder says
+ENDS_HERE = "the run ends here and leaves the file as it is"
+
+
+@pytest.mark.parametrize(("etl", "label"), [(eshop, "eShop JP sales"), (cards, "Gift card deals"), (keys, "Key shop deals")], ids=["eShop JP", "gift cards", "key shops"])
+def test_a_file_of_the_run_before_that_cannot_be_read_fails_the_run_before_any_request_and_leaves_the_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, etl, label: str) -> None:
+    """T-496. ``first_detected_at`` is what only the file of the run before holds. Until 2026-12-09 a file that could not be read gave no record, with no line,
+    and the run wrote the file again from what it read: every deal only the file held was lost with its date, and the run ended well.
+
+    The file is read before anything is asked or written: the run ends with the exit code 1, the helper of the trackers says how in one line at
+    ERROR, the wrapper names the tracker, and the file stays as it was. Each way a file cannot be read whole is proven once for every
+    tracker in ``Tests/etl/test_unreadable_previous_file.py``."""
+    site = Site()
+    wire(monkeypatch, site, NOW)
+    previous = root / "data" / "games" / f"{etl.OUTPUT_NAME}.json"
+    previous.write_text(CUT, encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as excinfo:
+        etl.main()
+
+    assert excinfo.value.code == 1  # the scheduler counts it as a failed run
+    assert site.calls == []  # nothing is asked: the file is read first
+    lines = _error_lines(caplog)
+    assert len(lines) == 2 and lines[0].startswith(HOW_IT_IS_READ) and lines[0].endswith(ENDS_HERE), lines
+    assert lines[1].startswith(f"{label} ETL failed: ETLError: {HOW_IT_IS_READ}"), lines  # the class and what happened (T-410)
+    assert previous.read_text(encoding="utf-8") == CUT
+    assert sorted(path.name for path in previous.parent.iterdir()) == [previous.name]  # nothing half is left next to it
+
+
 def test_a_sale_listing_without_titles_keeps_the_last_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
     site = Site()
     site.pages[listing(1)] = embedded_state({"resultProducts": []})

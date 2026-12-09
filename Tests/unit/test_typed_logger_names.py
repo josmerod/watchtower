@@ -8,10 +8,10 @@ and passed just the same, until ``5f270081`` made them read the name off the mod
 Here every file under ``Tests/`` is read as a tree. A string handed over as the name of a logger fails: in ``logging.getLogger()``
 and in the ``logger`` of ``caplog.at_level()`` and ``caplog.set_level()``, typed there or kept in a name the file fills with one
 string, which is how the four tests kept it. ``ALLOWED`` holds the names a test writes on purpose, each with its reason: the loggers of a
-library (urllib3), the loggers a test builds and hands to the object under test, and two names of ``src`` that have to exist before the
-object that keeps them is built (each pinned by a test that reads the source). An entry that no test types any more fails too.
+library (urllib3), and the loggers a test builds and hands to the object under test. An entry that no test types any more fails too.
 
-The other way is to read the name where the module keeps it: ``module.logger.name``, or the logger of the object under test.
+The other way is to read the name where the module keeps it: ``module.logger.name``, or the logger of the object under test; and
+where it has to be the name before any object is built, off the class: ``f"{TheClass.__module__}.{name}"`` (T-497).
 """
 
 import ast
@@ -28,9 +28,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("Tests/etl/test_games_get_ggdeals_bundles.py", "urllib3"): "the logger of urllib3: put at DEBUG, as a DEBUG run of the cycle would",
     ("Tests/etl/test_proxy_manager.py", "urllib3.connectionpool"): "a logger of urllib3: the filter of the manager drops some of its lines, and the tests read which are left",
     ("Tests/etl/test_proxy_manager.py", "urllib3.util.retry"): "a logger of urllib3, read the same way as the pool",
-    # Two names of ``src`` that have to exist before the object that keeps them is built: each is pinned by a test that reads the source.
-    ("Tests/unit/ms_skills_watcher_support.py", "Watcher_ms_applied_skills"): "the name the base gives the logger of the Microsoft skills watcher; the autouse fixture and the readers need it before any watcher is built, and the ``watcher`` fixture fails every test that reads a line if the two part ways",
-    ("Tests/unit/test_backup_utils_log_types.py", "watchtower.__main__"): "the name the standalone block of ``backup_utils`` gives its logger; a test of the file reads the block as a tree and fails if the name changes",
     # Loggers a test builds and hands to the object under test, which writes through the logger it is given: ``src`` never names them.
     ("Tests/etl/test_arxiv_etl.py", "test.arxiv_etl"): "built for an ETL the test builds by hand; caplog is asked about it by the same name",
     ("Tests/etl/test_garden_plain_text.py", "garden-plain-text-test"): "built for an ETL the test builds by hand",
@@ -38,7 +35,11 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("Tests/etl/test_openalex_etl.py", "openalex-key-test"): "built for an ETL the test builds by hand; caplog is asked about it by the same name",
     ("Tests/etl/test_valencia_events_composer.py", "valencia_events.test.wrapper"): "the logger of a double of an ETL whose run fails: the line of the wrapper is what the test reads",
     ("Tests/etl/test_valencia_events_geocode.py", "test"): "built for each ``Geocoder`` the test constructs",
-    ("Tests/etl/test_valencia_events_pages.py", "valencia_events.test.pages"): "built for the reader of the event pages: the logger it takes by default configures the root logger, which drops the handler of caplog",
+    ("Tests/etl/test_valencia_events_normalise.py", "test.valencia_events.stamps"): "built for the reader of the state file of the stamps, which writes through the logger it is given",
+    (
+        "Tests/etl/test_valencia_events_pages.py",
+        "valencia_events.test.pages",
+    ): "built for the reader of the event pages: the logger it takes by default configures the root logger, which drops the handler of caplog",
     ("Tests/etl/test_valencia_events_sources.py", "valencia_events.test.featured"): "built by the test and given to the function under test",
     ("Tests/etl/test_valencia_events_sources.py", "valencia_events.test.visitvalencia"): "built by the test and given to the function under test",
     ("Tests/etl/test_valencia_events_sources.py", "valencia_events.test.no_cards"): "built by the test and given to the function under test",
@@ -143,7 +144,7 @@ def test_what_the_guard_reads(source: str, expected: list[str]) -> None:
         "logging.getLogger(__name__)\n",
         "logging.getLogger()\n",
         "caplog.at_level(logging.WARNING)\n",
-        'source = \'logger = logging.getLogger("src.etl.typed")\'\n',
+        "source = 'logger = logging.getLogger(\"src.etl.typed\")'\n",
         'logging.getLogger(f"{package}.typed")\n',
         'NAME = "src.etl.one"\nother = NAME.lower()\n',
     ],
@@ -159,7 +160,13 @@ def test_the_place_is_the_line_of_the_string() -> None:
 
 # A test double: the name the watcher gave its logger before T-474, kept in a name the file fills with one string; a logger of the
 # test itself; and the same ask made the right way.
-DOUBLE = "import logging\n\nfrom src.watchers import data_freshness_watcher\n\n" + 'WATCHER = "DataFreshnessWatcher"\n' + "with caplog.at_level(logging.WARNING, logger=WATCHER):\n    pass\n" + 'logging.getLogger("sample.of_the_test")\n' + "with caplog.at_level(logging.WARNING, logger=data_freshness_watcher.logger.name):\n    pass\n"
+DOUBLE = (
+    "import logging\n\nfrom src.watchers import data_freshness_watcher\n\n"
+    + 'WATCHER = "DataFreshnessWatcher"\n'
+    + "with caplog.at_level(logging.WARNING, logger=WATCHER):\n    pass\n"
+    + 'logging.getLogger("sample.of_the_test")\n'
+    + "with caplog.at_level(logging.WARNING, logger=data_freshness_watcher.logger.name):\n    pass\n"
+)
 
 
 def _a_tree(tmp_path: Path, source: str, name: str = "double.py") -> None:
@@ -182,4 +189,6 @@ def test_the_same_double_passes_once_it_reads_the_name_off_the_module(tmp_path: 
 
 def test_an_allowed_name_that_no_test_types_is_stale(tmp_path: Path) -> None:
     _a_tree(tmp_path, 'logging.getLogger("sample.here")\n')
-    assert _errors(_typed_in(tmp_path), {("Tests/unit/gone.py", "sample.gone"): "typed by a test that is gone", ("Tests/unit/double.py", "sample.here"): "a logger of the test"}) == ["Tests/unit/gone.py: 'sample.gone' is allowed but typed nowhere: take the entry out"]
+    assert _errors(_typed_in(tmp_path), {("Tests/unit/gone.py", "sample.gone"): "typed by a test that is gone", ("Tests/unit/double.py", "sample.here"): "a logger of the test"}) == [
+        "Tests/unit/gone.py: 'sample.gone' is allowed but typed nowhere: take the entry out"
+    ]

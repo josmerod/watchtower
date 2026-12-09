@@ -180,7 +180,7 @@ class TestTheRun:
 
     def test_a_network_error_is_retried_four_times_and_then_fails_the_run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         previous = tmp_path / f"{STEM}_latest.json"
-        previous.write_text("[1]", encoding="utf-8")
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
         before = _tree(tmp_path)
         calls = _serve(monkeypatch, requests.ConnectionError("name or service not known"))
 
@@ -196,7 +196,7 @@ class TestTheRun:
         It used to be asked four times, as any server error: three more waits for the same interstitial.
         """
         previous = tmp_path / f"{STEM}_latest.json"
-        previous.write_text("[1]", encoding="utf-8")
+        previous.write_text('[{"title": "the old file"}]', encoding="utf-8")
         before = _tree(tmp_path)
         calls = _serve(monkeypatch, _response("<html><title>Just a moment</title></html>", 503, {"cf-mitigated": "challenge"}))
 

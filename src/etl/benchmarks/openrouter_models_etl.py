@@ -31,7 +31,6 @@ Runnable standalone: ``uv run python -m src.etl.benchmarks.openrouter_models_etl
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,6 +39,7 @@ from typing import Any
 import requests
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.utils.datetime_utils import read_stamp, utc_stamp
 from src.utils.file_system import get_project_root, write_json_whole
@@ -154,16 +154,18 @@ def parse_model(raw: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def load_seen_map() -> dict[str, str]:
-    """Load the id -> first_seen map, tolerating a missing/corrupt file."""
-    path = get_data_dir() / SEEN_MAP_FILE
-    if not path.exists():
-        return {}
-    try:
-        seen = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        logger.warning(f"Could not read seen-map ({e}); treating as first run.")
-        return {}
-    return {str(k): str(v) for k, v in seen.items()} if isinstance(seen, dict) else {}
+    """Load the id -> first_seen map; an empty map before the first run.
+
+    A map that is there and cannot be read whole ends the reading with ``ETLError``, before the catalog is asked (T-496):
+    the run writes the map again, and one taken as empty would list every model of the catalog as new and date it as seen
+    now, for good. One line at ERROR says how it could not be read. Until 2026-12-09 such a map gave an empty one, with
+    a warning, as a first run.
+
+    Raises:
+        ETLError: The map is there and cannot be read whole.
+    """
+    seen = read_previous(get_data_dir() / SEEN_MAP_FILE, what="map of models", shape=dict, each=str, logger=logger)
+    return {} if seen is None else dict(seen)
 
 
 def _first_tracked(stamps: Iterable[str]) -> str | None:
@@ -237,8 +239,15 @@ def run() -> None:
     seen-map is not modified and the run raises ``RuntimeError``: when the
     catalog could not be fetched, or when it parsed to zero models. A catalog
     with no new model is saved as usual.
+
+    Raises:
+        RuntimeError: When the catalog could not be fetched or parsed to zero models.
+        ETLError: When the seen-map is there and cannot be read whole (``load_seen_map``).
+            Nothing was asked and nothing was saved.
     """
     logger.info("Starting OpenRouter models catalog fetch...")
+    # The map is read before the catalog is asked: one that cannot be read whole ends the run here, with nothing asked and nothing written.
+    seen = load_seen_map()
     raw = fetch_models_catalog()
     if not raw:
         raise RuntimeError("OpenRouter models ETL read nothing: the catalog could not be fetched (reason logged above); nothing was saved and the previous files are kept")
@@ -248,7 +257,7 @@ def run() -> None:
     if not models:
         raise RuntimeError("OpenRouter models ETL read nothing: the catalog parsed to zero models; nothing was saved and the previous files are kept")
 
-    diff = diff_new_models(models, load_seen_map(), now_iso)
+    diff = diff_new_models(models, seen, now_iso)
 
     output = {
         "source": "openrouter.ai",

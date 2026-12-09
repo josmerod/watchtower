@@ -12,6 +12,8 @@ import pytest
 from src.config.settings import get_settings
 from src.etl.courses import linkedin_learning_etl
 from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.course import LinkedInLearningCourseModel
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
@@ -84,6 +86,34 @@ def test_transform_rejects_bad_rating() -> None:
 
     assert len(transformed) == 1
     assert transformed[0].rating is None
+
+
+CUT = b'[{"title": "Kept from the run bef'  # cut where a run died while writing: not JSON
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def test_load_with_a_file_of_the_run_before_that_cannot_be_read_ends_with_error_and_writes_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    """T-496. The load merges what the run read into the file of the run before, which was cut where a run died. Until 2026-12-09 a line of warning answered an empty list, and the load wrote the file, its CSV and the file about the run with the courses of this run alone: every course of the runs before was lost. The load ends with ``ETLError`` before anything is written: the file stays byte for byte."""
+    etl = LinkedInLearningETL(max_pages=1)
+    output_file = etl.data_dir / "linkedin_learning_courses.json"
+    output_file.write_bytes(CUT)
+    courses = etl.transform([{"title": "A course of this run", "url": "https://example.invalid/courses/a-course"}])  # a made-up address: no site is asked
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(CUT.decode())}): the run ends here and leaves the file as it is"
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        with pytest.raises(ETLError) as caught:
+            etl.load(courses)
+
+    assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {"etl_name": "linkedin_learning", "phase": "load"}
+    assert output_file.read_bytes() == CUT  # the file of the run before, byte for byte: not what the run read alone
+    assert not (etl.data_dir / "linkedin_learning_courses.csv").exists() and not (etl.data_dir / "last_run_info.json").exists()
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", reason, False)]
 
 
 def test_parse_provider_page_extracts_courses() -> None:
@@ -282,13 +312,20 @@ def test_two_courses_stamped_with_one_instant_keep_the_order_of_the_file(tmp_pat
     assert [course["title"] for course in _file(etl)] == ["The newest", "Without the fraction", "With it"]
 
 
-# --- What is said of a page that could not be opened (T-410) ------------------------------------------------------
+# --- What a page that could not be read leaves, and how its failure ends the reading (T-410, T-499) -----------------------------
 #
-# A browser error names the address it could not open, a key in it included. The two handlers of the scraper say of such an
-# error its class alone, and of a local error its class and its message. The walk stops as before, and ``extract`` returns
-# what it read. No test launches a browser: ``async_playwright()`` answers a fake.
+# A browser error names the address it could not open, a key in it included: no line of the ETL says its message. A page that fails
+# ends the reading with its error (T-499): until 2026-12-09 the error was said here and the loop stopped with what the pages before it
+# gave, and the run ended well with those courses. The error comes out of ``extract()`` now: the base class fails the run and ``load``
+# is never reached. The HTML of a page that could not be read is kept as evidence, under one fixed name, with one line that says so.
+# No test launches a browser: ``async_playwright()`` answers a fake.
 
 KEYED_PROVIDER = "https://example.invalid/provider?key=NOT-A-REAL-KEY"  # a made-up address and key
+FIRST_PAGE = f"{KEYED_PROVIDER}?sort=created-down&page=1"
+KEPT_NAME = "debug_page_failed_playwright.html"
+KEPT_PAGE = f"data/linkedin_learning/output/{KEPT_NAME}"  # as the line of a page that could not be read names the file
+EVIDENCE = f"Page 1 could not be read: its HTML is kept as evidence in {KEPT_PAGE}"  # the line of the evidence of page 1
+EMPTY_PAGE = "<html><body></body></html>"  # what the fake holds for a page that opened
 
 
 def _browser_error(url: str) -> RuntimeError:
@@ -297,11 +334,13 @@ def _browser_error(url: str) -> RuntimeError:
 
 
 class _FakePage:
-    """A page whose ``goto`` raises a browser error for the openings at the positions in ``fails`` (counted from 1); any other opens an empty page."""
+    """A page whose ``goto`` raises a browser error for the openings at the positions in ``fails`` (counted from 1); any other opens a page
+    whose content is ``content``, or whose content raises ``content_error``."""
 
-    def __init__(self, fails: frozenset[int] = frozenset(), content_error: Exception | None = None) -> None:
+    def __init__(self, fails: frozenset[int] = frozenset(), content_error: Exception | None = None, content: str = EMPTY_PAGE) -> None:
         self.fails = fails
         self.content_error = content_error
+        self._content = content
         self.opened: list[str] = []
 
     async def goto(self, url: str, timeout: int | None = None) -> None:
@@ -315,14 +354,26 @@ class _FakePage:
     async def content(self) -> str:
         if self.content_error is not None:
             raise self.content_error
-        return "<html><body></body></html>"
+        return self._content
+
+
+class _Pages(_FakePage):
+    """A page that opened: its content is that of the page of the listing it is on (the first opening is the visit that establishes cookies)."""
+
+    def __init__(self, *contents: str) -> None:
+        super().__init__()
+        self._contents = contents
+
+    async def content(self) -> str:
+        return self._contents[min(len(self.opened) - 2, len(self._contents) - 1)]
 
 
 class _FakePlaywright:
-    """``async_playwright()`` as the scraper uses it: the browser, its context and its page are one object."""
+    """``async_playwright()`` as the scraper uses it: the browser, its context and its page are one object. ``closed`` counts the closes."""
 
     def __init__(self, page: _FakePage) -> None:
         self._page = page
+        self.closed = 0
 
     async def __aenter__(self) -> _FakePlaywright:
         return self
@@ -347,53 +398,130 @@ class _FakePlaywright:
         return self._page
 
     async def close(self) -> None:
-        return None
+        self.closed += 1
 
 
-def _scraper_with(monkeypatch, page: _FakePage) -> LinkedInLearningETL:
-    """An ETL of three pages whose browser is ``page``, and whose listing is at a made-up address that carries a key.
+def _scraper_with(monkeypatch, page: _FakePage) -> tuple[LinkedInLearningETL, _FakePlaywright]:
+    """An ETL of three pages whose browser is ``page`` (and the fake that closed it), whose listing is at a made-up address that carries a key.
 
     ``extract()`` runs its coroutine through the helper of the suite (T-321): once the browser specs have run, the "running
     loop" marker of asyncio stays set in pytest's thread, and a plain ``asyncio.run()`` there fails with "cannot be called from
     a running event loop". The wrapper is what these tests read, so the helper goes under it.
     """
-    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: _FakePlaywright(page))
+    browser = _FakePlaywright(page)
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: browser)
     monkeypatch.setattr(asyncio, "run", run_coroutine)
     etl = LinkedInLearningETL(max_pages=3)
     etl.base_url = KEYED_PROVIDER
-    return etl
+    return etl, browser
 
 
-@pytest.mark.parametrize(
-    ("fails", "opened", "line"),
-    [
-        (frozenset({1}), 1, "Error in async extraction: RuntimeError"),  # the first visit, made to establish cookies: nothing is read
-        (frozenset({2}), 2, "Error on page 1: RuntimeError"),  # the first page of the listing: the walk stops there
-    ],
-    ids=["the first visit", "a page of the listing"],
-)
-def test_a_page_that_cannot_be_opened_is_logged_by_the_class_of_its_error_never_by_its_address(monkeypatch, caplog, fails, opened, line):
-    page = _FakePage(fails=fails)
-    etl = _scraper_with(monkeypatch, page)
-
-    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
-        courses = etl.extract()
-
-    assert courses == []
-    assert len(page.opened) == opened
-    if opened == 2:
-        assert page.opened[1] == f"{KEYED_PROVIDER}?sort=created-down&page=1"
-    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", line, False)]
+def _files(etl: LinkedInLearningETL) -> list[str]:
+    """What the folder of the run holds, by name: the summaries of the base class, and the HTML of a page that could not be read."""
+    return sorted(path.name for path in etl.output_dir.iterdir())
 
 
-def test_a_local_error_on_a_page_is_logged_by_its_class_and_its_message(monkeypatch, caplog):
-    """An error of this machine, not of a request: said with its class and its message, as a local error always is."""
-    etl = _scraper_with(monkeypatch, _FakePage(content_error=OSError("disk full")))
+def test_the_first_visit_that_fails_ends_the_reading_and_nothing_is_asked_after_it(monkeypatch, caplog) -> None:
+    """The visit that establishes the cookies. Until T-499 its error was said and the run went on to read nothing: an empty run, ended well."""
+    page = _FakePage(fails=frozenset({1}))
+    etl, browser = _scraper_with(monkeypatch, page)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match="ERR_NAME_NOT_RESOLVED"):
+        etl.extract()
+
+    assert len(page.opened) == 1 and browser.closed == 1  # the first page of the listing is never asked; the browser is closed on the way out
+    assert _files(etl) == []  # the visit is no page of the listing: there is nothing to keep
+    assert s.loud(caplog, etl.logger.name) == []  # the base class says the error: nothing of it here, and never the address
+
+
+def test_a_page_of_the_listing_that_cannot_be_opened_ends_the_reading_and_its_html_is_kept(monkeypatch, caplog) -> None:
+    """Until T-499 the error was said by its class and the loop stopped with what the pages before it gave, and the run ended well."""
+    page = _FakePage(fails=frozenset({2}))
+    etl, browser = _scraper_with(monkeypatch, page)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(RuntimeError, match="ERR_NAME_NOT_RESOLVED"):
+        etl.extract()
+
+    assert len(page.opened) == 2 and page.opened[1] == FIRST_PAGE and browser.closed == 1  # the reading ends at the page that failed: page 2 is never asked
+    assert _files(etl) == [KEPT_NAME]
+    assert (etl.output_dir / KEPT_NAME).read_text(encoding="utf-8") == EMPTY_PAGE  # the HTML the browser held for the page that could not be opened
+    assert s.loud(caplog, etl.logger.name) == [s.Said("WARNING", EVIDENCE, False)]
+    assert "NOT-A-REAL-KEY" not in caplog.text
+
+
+def test_a_local_error_on_a_page_ends_the_reading_and_the_evidence_decides_nothing(monkeypatch, caplog) -> None:
+    """An error of this machine, not of a request. The HTML cannot be read a second time to be kept: one line says so, and the error ends
+    the reading all the same."""
+    etl, browser = _scraper_with(monkeypatch, _FakePage(content_error=OSError("disk full")))
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(OSError, match="disk full"):
+        etl.extract()
+
+    assert browser.closed == 1 and _files(etl) == []
+    assert s.loud(caplog, etl.logger.name) == [s.Said("WARNING", "The HTML of page 1 could not be kept as evidence: OSError: disk full", False)]
+
+
+def test_the_run_fails_before_writing_and_the_file_of_the_run_before_stays(monkeypatch, caplog) -> None:
+    """Through ``run()``: a page that fails fails the run, nothing is written, and what the base class says is the class of the error."""
+    etl, _ = _scraper_with(monkeypatch, _FakePage(fails=frozenset({2})))
+    _stored(etl, [{"title": "In the file", "url": "https://example.com/a", "scraped_at": "2026-12-06 06:00:00"}])
+    last_run = etl.data_dir / "last_run_info.json"
+    last_run.write_text('{"timestamp": "2026-12-06T06:00:00+00:00"}', encoding="utf-8")
+    etl.max_retries = 0
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(ETLError, match="RuntimeError"):
+        etl.run()
+
+    assert _file(etl) == [{"title": "In the file", "url": "https://example.com/a", "scraped_at": "2026-12-06 06:00:00"}]
+    assert last_run.read_text(encoding="utf-8") == '{"timestamp": "2026-12-06T06:00:00+00:00"}'
+    assert not (etl.data_dir / "linkedin_learning_courses.csv").exists()  # ``load`` is never reached
+    assert KEPT_NAME in _files(etl)
+    assert s.loud(caplog, etl.logger.name) == [s.Said("WARNING", EVIDENCE, False), s.Said("ERROR", "extract failed after 1 attempt: RuntimeError", False)]
+    assert "NOT-A-REAL-KEY" not in caplog.text
+
+
+def test_a_first_page_that_gives_no_course_is_kept_as_evidence_and_the_run_is_an_empty_run(monkeypatch, caplog) -> None:
+    """The page opened and says no course: what the site answered is the evidence, as with a page that could not be opened (T-449).
+
+    Until T-499 the first page was written on every run, as ``debug_page_1.html``, and this was the one case that made it worth something.
+    The run is an empty run, as before: the base class fails the third in a row (T-214).
+    """
+    page = _FakePage()
+    etl, browser = _scraper_with(monkeypatch, page)
 
     with caplog.at_level(logging.WARNING, logger=etl.logger.name):
         assert etl.extract() == []
 
-    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", "Error on page 1: OSError: disk full", False)]
+    assert len(page.opened) == 2 and browser.closed == 1  # the visit and the first page: no page behind an empty first one
+    assert _files(etl) == [KEPT_NAME]
+    assert s.loud(caplog, etl.logger.name) == [s.Said("WARNING", "No course elements found on page 1", False), s.Said("WARNING", EVIDENCE, False)]
+
+
+def test_a_later_page_that_gives_no_course_is_the_end_of_the_listing_and_keeps_nothing(monkeypatch, caplog) -> None:
+    """A page with no course behind pages with courses is where the listing ends: nothing is kept of it."""
+    page = _Pages(ONE_COURSE_PAGE, EMPTY_PAGE, ONE_COURSE_PAGE)
+    etl, _ = _scraper_with(monkeypatch, page)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        courses = etl.extract()
+
+    assert len(courses) == 1 and len(page.opened) == 3  # the visit, page 1 and page 2: page 3 is never asked
+    assert _files(etl) == []
+    assert s.loud(caplog, etl.logger.name) == [s.Said("WARNING", "No course elements found on page 2", False)]
+
+
+def test_a_run_that_reads_every_page_keeps_no_page(monkeypatch, caplog) -> None:
+    """Until T-499 every run wrote the first page of the catalog, about 400 KB, with a line at INFO, and nothing read it."""
+    page = _Pages(ONE_COURSE_PAGE, ONE_COURSE_PAGE)
+    etl, browser = _scraper_with(monkeypatch, page)
+    etl.max_retries = 0
+
+    with caplog.at_level(logging.INFO, logger=etl.logger.name):
+        etl.run()
+
+    assert len(_file(etl)) == 1 and len(page.opened) == 4 and browser.closed == 1  # the visit and the three pages, one course each: one by its URL
+    assert not [name for name in _files(etl) if name.endswith(".html")]
+    assert not [message for message in caplog.messages if "debug" in message.lower() or "evidence" in message]
 
 
 # --- The stamps a course carries name their zone (T-409) --------------------------------------------------------------

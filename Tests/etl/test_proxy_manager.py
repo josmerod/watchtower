@@ -371,17 +371,18 @@ def test_the_transport_never_sleeps_on_a_retry_after_header(monkeypatch) -> None
     assert session.get_adapter(ADDRESS).max_retries.respect_retry_after_header is False
 
 
-# What two ETLs on this session see of a 429. OpenAlex catches the error of the request, concept by concept, and goes on with the next one;
-# GitHub Analytics reads the status of its search and, on a 403 or a 429, falls back to the trending page. With the transport asking again
-# behind them, what reached OpenAlex was the ``RetryError``, through ``except Exception`` alone, and nothing reached GitHub Analytics: the
-# platform failed. The 429 reaches both now. Their addresses are the real ones of the modules: every request stops at the doubled pool.
+# What two ETLs on this session see of a 429. OpenAlex ends its reading at the concept that answered 429 (T-501: until 2026-12-09 it caught
+# the error of the request, concept by concept, and went on with the next one); GitHub Analytics reads the status of its search and, on a
+# 403 or a 429, falls back to the trending page. With the transport asking again behind them, what reached OpenAlex was the
+# ``RetryError``, through ``except Exception`` alone, and nothing reached GitHub Analytics: the platform failed. The 429 reaches both
+# now. Their addresses are the real ones of the modules: every request stops at the doubled pool.
 
 TRENDING_PAGE = '<html><body><article><h2 class="h3"><a href="/someone/somelib" class="Link">someone / somelib</a></h2></article></body></html>'  # made up, as the repository it shows
 A_WORK = {"results": [{"id": "https://openalex.org/W2", "title": "A work", "type": "preprint", "publication_year": 2026, "cited_by_count": 3, "authorships": []}]}
 
 
-def test_openalex_skips_the_concept_that_answered_429_and_goes_on_with_the_next(monkeypatch, caplog) -> None:
-    """The first concept is answered 429, with the delay OpenAlex asks for once its quota is used; the second answers a work."""
+def test_openalex_ends_its_reading_at_the_concept_that_answered_429(monkeypatch, caplog) -> None:
+    """The first concept is answered 429, with the delay OpenAlex asks for once its quota is used; the second would answer a work, and is never asked."""
 
     def answer(url: str):
         concept = parse_qs(urlsplit(url).query)["filter"][0].removeprefix("default.search:")
@@ -392,16 +393,14 @@ def test_openalex_skips_the_concept_that_answered_429_and_goes_on_with_the_next(
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
     etl = OpenAlexETL(concepts=["a", "b"])
 
-    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
-        works = etl.extract()
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(requests.exceptions.HTTPError):
+        etl.extract()
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
         ("WARNING", "Rate limited by OpenAlex API"),  # the line of its 429, which never ran before T-434
-        ("ERROR", "Failed to fetch concept 'a': HTTPError 429"),  # ``extract`` catches the error of the request and goes on
     ]
-    assert len(asked) == 2 and sleep.call_count == 0  # one request per concept: twelve seconds sooner than the transport's retries
-    assert [work["concepts"] for work in works] == [["b"]]
-    assert (etl.api_metrics.failed_requests, etl.api_metrics.successful_requests) == (1, 1)
+    assert len(asked) == 1 and sleep.call_count == 0  # one request: the transport's retries stay out, and the reading ends there
+    assert (etl.api_metrics.failed_requests, etl.api_metrics.successful_requests) == (1, 0)
 
 
 def test_github_analytics_reads_the_429_of_its_search_and_falls_back_to_the_trending_page(monkeypatch, caplog) -> None:

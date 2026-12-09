@@ -40,6 +40,7 @@ from bs4 import BeautifulSoup, Tag
 from pydantic import ValidationError
 
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.opensource_model import OpenSourceProjectItem
@@ -390,26 +391,32 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
             return None
 
     # -- stored records ----------------------------------------------------------------
-    def _read_latest(self) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    def _read_latest(self, phase: str = "extract") -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
         """The records of ``latest.json`` by key (the first spelling of a repository wins) and the entries that are not a record.
 
         Entries that are not a record are handed back untouched so that ``load`` can keep
         them at the end of the file.
+
+        The file of the run before is read whole, or the reading ends with its error before anything is written (T-496): every
+        repository ever seen is what only that file holds. Until 2026-12-09 a file that could not be read started over, with a
+        line of warning, and the run wrote the file again with what it read.
+
+        Args:
+            phase: The stage that reads: ``extract``, which hands the stored records to its walk, or ``load``.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
         """
         path = self.output_dir / "latest.json"
         self.repeated_stored = 0
         self.repaired_stored = 0
         self.decoded_stored = 0
-        if not path.exists():
-            return {}, []
-        try:
-            entries = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            self.logger.warning(f"{path.name} could not be read, starting over: {error}")
+        entries = read_previous(path, what="list of records", shape=list, logger=self.logger, etl_name=self.name, phase=phase)
+        if entries is None:  # the file is missing, as before the first run
             return {}, []
         stored: dict[str, dict[str, Any]] = {}
         kept: list[dict[str, Any]] = []
-        for entry in entries if isinstance(entries, list) else []:
+        for entry in entries:  # an entry that is not a record is kept as it is, for load to put back at the end of the file
             if not isinstance(entry, dict):
                 kept.append(entry)
                 continue
@@ -652,7 +659,7 @@ class OpenSourceProjectsETL(BaseETL[dict, OpenSourceProjectItem]):
         This run's record replaces the stored one of the same repository; every other
         stored record stays as it was; an entry that is not a record is kept at the end.
         """
-        stored, kept = self._read_latest()
+        stored, kept = self._read_latest("load")
         if self.repeated_stored:
             self.logger.info(f"Stored records that repeat a repository already in the file: {self.repeated_stored} (the first one of each is kept)")
         if self.repaired_stored:

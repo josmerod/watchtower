@@ -1,16 +1,18 @@
-"""No script of the cycle logs under ``__main__`` nor through the root logger (T-388), and no module names its logger with another literal (T-472).
+"""No script of the cycle logs under ``__main__`` nor through the root logger (T-388), and no module of the repository names its logger with another literal (T-472, T-497).
 
 ``run_all_etl_orchestrator.run_script`` runs every entry of ``ETL_SCRIPTS`` by its path, so in that process
 ``__name__`` is ``__main__``. Twenty-one scripts took their logger with ``get_logger(__name__)`` and had that one
 name between them in the common log; the five wrappers of YouTube sent their lines to the root logger, which has
 none. A script of the cycle names its logger with its own dotted path: ``get_logger("src.etl.<package>.<module>")``.
-Since T-472 every module under ``src`` does, at any depth in the call.
+Since T-472 every module under ``src`` does, at any depth in the call; since T-497 every ``.py`` of the tree
+outside ``Tests`` is read, ``run_backup.py`` at the root among them.
 
 Each script is read as a syntax tree: nothing of ``src`` is imported. A tree does not say where a name comes from,
 so ``get_logger`` is taken for what the scripts import from ``src.utils.logging`` and ``logging`` for the library's.
 """
 
 import ast
+import os
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -136,7 +138,7 @@ def violations(source: str) -> list[tuple[int, str]]:
         if not isinstance(node, ast.Call):
             continue
         name = _name_argument(node)
-        takes_a_logger = isinstance(node.func, ast.Name) and node.func.id == "get_logger" or _reads_logging(node.func, "getLogger")
+        takes_a_logger = (isinstance(node.func, ast.Name) and node.func.id == "get_logger") or _reads_logging(node.func, "getLogger")
         if takes_a_logger and name is not None and _built_from_the_module_name(name):
             found.append((node.lineno, "__name__"))
         elif isinstance(node.func, ast.Name) and node.func.id == "get_logger" and name is None:
@@ -245,7 +247,7 @@ def test_the_scripts_of_t388_name_their_own_path() -> None:
     The five wrappers of YouTube are near copies of one another: two of them under one name would again merge the
     lines of two groups, and ``main_0`` and ``main_1`` fetch two halves of one theme at the same time.
     """
-    assert NAMED_IN_T388 <= set(orch.ETL_SCRIPTS), "a script of the list that left the cycle"
+    assert set(orch.ETL_SCRIPTS) >= NAMED_IN_T388, "a script of the list that left the cycle"
     wrong = []
     for script in sorted(NAMED_IN_T388):
         named = _module_level_logger_names((REPO_ROOT / script).read_text(encoding="utf-8"))
@@ -289,7 +291,9 @@ def _constants_named(source: str) -> list[tuple[int, str]]:
     """Where a module calls ``get_logger`` with a literal, at any depth, and the literal.
 
     ``get_logger(f"ETL.{name}")`` and ``get_logger(__name__)`` name no literal and are not read here: the base class builds
-    one logger per instance that way. ``logging.getLogger("urllib3")`` is the library's, and tunes a logger the module does not own.
+    one logger per instance that way. The other seven that built a name at run time name the path of their class since T-497,
+    read by ``Tests/unit/test_instance_logger_names.py``. ``logging.getLogger("urllib3")`` is the library's, and tunes a logger the
+    module does not own.
     """
     found = []
     for node in ast.walk(ast.parse(source)):
@@ -300,9 +304,23 @@ def _constants_named(source: str) -> list[tuple[int, str]]:
     return sorted(found)
 
 
+# What the walk of the tree leaves out, besides the hidden folders: the tests build loggers of their own with made-up names
+# (T-491 reads them), and the rest holds what a run or a deploy leaves behind, never code of the repository.
+NOT_CODE = frozenset({"Tests", "__pycache__", "data", "logs", "backups", "node_modules"})
+
+
 def _modules_under(root: Path) -> list[str]:
-    """Every ``.py`` under ``src``, with the paths git prints."""
-    return sorted(path.relative_to(root).as_posix() for path in (root / "src").rglob("*.py"))
+    """Every ``.py`` of the tree outside ``Tests`` and the hidden folders, with the paths git prints.
+
+    Under ``src`` first, as before T-497. Since T-497 the rest of the tree is read as well: ``run_backup.py`` at the root named
+    its logger ``RunBackup`` and no guard saw it. The hidden folders (``.venv``, ``.agents``, ``.zcode``) hold what a run leaves
+    behind and the tools of the agents, not code of the repository.
+    """
+    modules = []
+    for folder, subfolders, names in os.walk(root):
+        subfolders[:] = sorted(name for name in subfolders if not name.startswith(".") and name not in NOT_CODE)
+        modules.extend(Path(folder, name).relative_to(root).as_posix() for name in names if name.endswith(".py"))
+    return sorted(modules)
 
 
 def _named_by_hand(modules: Iterable[str], root: Path, stays: Mapping[str, str]) -> list[tuple[str, int, str, str]]:
@@ -407,11 +425,23 @@ def test_the_tables_are_read_against_the_tree(tmp_path: Path) -> None:
     assert table_errors(modules, root, {"src/news/two.py": "Two", "src/news/one.py": "OneETL", "src/gone.py": "Gone"}, {}) == [two, three, stale, gone]
 
 
-def test_every_module_names_its_logger_with_its_own_path() -> None:
-    """No module under ``src`` calls ``get_logger`` with a literal that is not its own dotted path, but those on the tables.
+def test_every_module_of_the_tree_is_read_save_the_tests_and_what_a_run_leaves(tmp_path: Path) -> None:
+    """Under ``src``, the root, ``scripts`` and ``deployment`` are read; ``Tests``, a hidden folder and what a run leaves behind are not."""
+    for relative in ("src/pkg/mod.py", "run_double.py", "scripts/tool.py", "deployment/ship.py", "Tests/unit/test_x.py", ".venv/Lib/site.py", "data/junk.py", "src/pkg/__pycache__/x.py"):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
 
-    Every module is read, not the scripts of the cycle alone: a helper run by its path logs under the name it chose just the
-    same. What is wrong with the tables is read by :func:`table_errors`, which the test above reads on a tree of its own.
+    assert _modules_under(tmp_path) == ["deployment/ship.py", "run_double.py", "scripts/tool.py", "src/pkg/mod.py"]
+
+
+def test_every_module_names_its_logger_with_its_own_path() -> None:
+    """No module of the repository outside ``Tests`` calls ``get_logger`` with a literal that is not its own dotted path, but those on the
+    tables.
+
+    Every module is read, not the scripts of the cycle alone: a helper run by its path logs under the name it chose just the same.
+    Since T-497 the scripts of the root and of ``scripts`` are read too, where ``run_backup.py`` named its logger ``RunBackup``.
+    What is wrong with the tables is read by :func:`table_errors`, which the test above reads on a tree of its own.
     """
     modules = _modules_under(REPO_ROOT)
     assert len(modules) > 300, len(modules)

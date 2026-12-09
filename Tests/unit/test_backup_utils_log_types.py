@@ -32,8 +32,7 @@ from src.config.models import GoogleDriveConfig
 from src.utils import backup_utils
 from src.utils.backup_utils import BackupManager
 
-LOGGER = backup_utils.module_logger.name  # read off the module (T-491): every use below follows a rename of its logger
-BLOCK_LOGGER = "watchtower.__main__"  # typed by hand; ``test_the_standalone_block_names_its_logger_as_this_file_reads_it`` fails if the module names its logger in another way
+LOGGER = backup_utils.module_logger.name  # read off the module (T-491): every use below follows a rename of its logger, the standalone block included
 HOST = "example.invalid"  # made up
 KEY = "NOT-A-REAL-KEY"  # made up
 KEYED = f"https://{HOST}/upload/drive/v3/files?uploadType=multipart&key={KEY}"  # made up: the address of an upload, as the error of a failed request repeats it
@@ -271,7 +270,9 @@ def test_a_modified_date_that_does_not_read_keeps_its_message(manager: tuple[Bac
 
 
 @pytest.mark.parametrize("case", CASES, ids=IDS)
-def test_a_latest_backup_that_is_not_renamed_says_the_class_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: Case, manager: tuple[BackupManager, MagicMock, MagicMock]) -> None:
+def test_a_latest_backup_that_is_not_renamed_says_the_class_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: Case, manager: tuple[BackupManager, MagicMock, MagicMock]
+) -> None:
     """The old latest backup is dated, and dated it is renamed; the date cannot be read, so two handlers see the error, the
     inner one and the outer one, and each logs it as ``error_text`` keeps it, with its frames. The error is raised again, as
     before."""
@@ -484,23 +485,23 @@ def run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gauth: MagicMock,
 
 
 def test_the_standalone_block_names_its_logger_as_this_file_reads_it() -> None:
-    """``BLOCK_LOGGER`` is the one name of a logger of the source this file types by hand, and no module keeps it: it exists only while the
-    block runs the module under ``__main__``. The module makes its one logger out of ``__name__``, so the name is what that call of
-    ``get_logger`` gives there. The day the module names its logger in another way, this fails: the four tests below would read the
-    lines of a logger nobody writes under, and pass (T-491)."""
+    """The module names one logger, and the standalone block writes through it and makes none of its own. What the module gives is read
+    here as ``run_alone`` runs it, under ``__main__``: since T-497 it is a literal, so the block writes under the name of the module.
+    The day the module builds its name out of ``__name__`` again, this fails: the four tests below would read the lines of a logger
+    nobody writes under, and pass (T-491)."""
     tree = ast.parse(Path(backup_utils.__file__).read_text(encoding="utf-8"))
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "get_logger"]
     assert len(calls) == 1, "the module names one logger: the block writes through it and makes none of its own"
     (named,) = calls
     # as ``run_alone`` runs the module: under ``__main__``, with its file
     given = eval(compile(ast.Expression(named.args[0]), backup_utils.__file__, "eval"), {"__name__": "__main__", "__file__": backup_utils.__file__})
-    assert given == BLOCK_LOGGER, "the module names its logger in another way than this file reads the lines of its block"
+    assert given == LOGGER, "run alone, the module would write under another name than the one imported: the tests below would read no line"
 
 
 def test_the_standalone_block_says_the_class_of_an_error_of_its_dummy_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """The block makes its dummy folders before anything else; a failure there is logged as ``error_text`` keeps it, and the
     block goes on to say that it skips the run, as before."""
-    caplog.set_level(logging.INFO, logger=BLOCK_LOGGER)
+    caplog.set_level(logging.INFO, logger=LOGGER)
 
     def refuses(self: Path, *args: object, **kwargs: object) -> int:
         raise LibraryRefused(f"a share that does not answer: {KEYED}")
@@ -509,13 +510,13 @@ def test_the_standalone_block_says_the_class_of_an_error_of_its_dummy_folders(tm
 
     run_alone(tmp_path, monkeypatch, MagicMock(), MagicMock())
 
-    (record,) = errors(caplog, BLOCK_LOGGER)
+    (record,) = errors(caplog, LOGGER)
     assert record.getMessage() == "Could not create dummy data/logs for testing: LibraryRefused"
 
 
 def test_the_standalone_block_keeps_the_message_of_a_local_error_of_its_dummy_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """A file where the block wants a folder: a local error, and the line keeps its message, as before."""
-    caplog.set_level(logging.INFO, logger=BLOCK_LOGGER)
+    caplog.set_level(logging.INFO, logger=LOGGER)
     (tmp_path / "data").write_text("a file where a folder should go", encoding="utf-8")
 
     run_alone(tmp_path, monkeypatch, MagicMock(), MagicMock())
@@ -525,7 +526,7 @@ def test_the_standalone_block_keeps_the_message_of_a_local_error_of_its_dummy_fo
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as error:
         said = f"{type(error).__name__}: {error}"
-    (record,) = errors(caplog, BLOCK_LOGGER)
+    (record,) = errors(caplog, LOGGER)
     assert record.getMessage() == f"Could not create dummy data/logs for testing: {said}"
 
 
@@ -533,7 +534,7 @@ def test_the_standalone_block_says_the_class_of_an_error_of_its_run(tmp_path: Pa
     """The block builds a manager and runs the process. The token cannot be refreshed: the line of the refresh says the
     class, and the error that reaches the block is a wrapper whose message repeats the address of the request. The block says
     the class of the wrapper, with its frames, and nothing of the address nor of the key."""
-    caplog.set_level(logging.INFO, logger=BLOCK_LOGGER)
+    caplog.set_level(logging.INFO, logger=LOGGER)
     gauth = MagicMock()
     gauth.access_token_expired = True
     gauth.Refresh.side_effect = refused()
@@ -542,7 +543,7 @@ def test_the_standalone_block_says_the_class_of_an_error_of_its_run(tmp_path: Pa
 
     root = run_alone(tmp_path, monkeypatch, gauth, MagicMock(), folder_id="made-up-folder")
 
-    refresh, advice, run = errors(caplog, BLOCK_LOGGER)
+    refresh, advice, run = errors(caplog, LOGGER)
     assert_frames(run, "Error during direct test run of BackupManager: RuntimeError", "builtins.RuntimeError: RuntimeError", "<module>")
     assert refresh.getMessage() == "Failed to refresh Google Drive token: HTTPError 403"
     assert advice.getMessage() == f"Consider re-authenticating by removing '{root / 'pydrive_credentials.json'}' and running interactively once."
@@ -552,12 +553,12 @@ def test_the_standalone_block_says_the_class_of_an_error_of_its_run(tmp_path: Pa
 def test_the_standalone_block_as_shipped_stops_at_its_own_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """With its folder ID set and its settings as they are, the block gets a refusal of its own before it asks the drive:
     its config class is no ``GoogleDriveConfig``. A local error, and the line keeps its message, with its frames."""
-    caplog.set_level(logging.INFO, logger=BLOCK_LOGGER)
+    caplog.set_level(logging.INFO, logger=LOGGER)
     (tmp_path / "client_secrets.json").write_text("{}", encoding="utf-8")
 
     run_alone(tmp_path, monkeypatch, MagicMock(), MagicMock(), folder_id="made-up-folder")
 
-    refusal, run = errors(caplog, BLOCK_LOGGER)
+    refusal, run = errors(caplog, LOGGER)
     assert refusal.getMessage() == "GoogleDriveConfig not found in settings."
     said = "ValueError: GoogleDriveConfig not found or misconfigured in settings."
     assert_frames(run, f"Error during direct test run of BackupManager: {said}", f"builtins.ValueError: {said}", "<module>")

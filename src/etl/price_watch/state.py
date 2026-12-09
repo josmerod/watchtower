@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.etl.price_watch.common import write_json
+from src.etl.price_watch.common import logger, write_json
+from src.exceptions.base import error_text
 
 EVERY_CYCLE = frozenset({"chollometro"})  # platforms read on every run whatever the state says
 
@@ -50,12 +51,21 @@ def record(state: dict[str, Any], product_id: str, platform: str, now: datetime)
 
 
 def read_state(path: Path) -> dict[str, str]:
-    """What the state file holds; an empty state when it is missing or damaged (then everything is read)."""
+    """What the state file holds; an empty state when it is missing or damaged, and then everything is read.
+
+    The state only paces the requests: nothing is lost when it is taken as empty, because every product and platform
+    is read again in that run. So a damaged one is no error, and one line at WARNING says what happened (T-496);
+    until 2026-12-09 it said nothing. A missing file is the first run after a deploy: nothing loud.
+    """
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:  # not text, or cannot be opened
+        logger.warning(f"The state of the price watch could not be read ({error_text(exc)}): every product and platform is read in this run")
         return {}
     if not isinstance(payload, dict):
+        logger.warning("The state of the price watch holds no map of readings: every product and platform is read in this run")
         return {}
     return {str(key): value for key, value in payload.items()}
 

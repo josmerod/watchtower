@@ -19,10 +19,13 @@ under a name the library reads on its command line alone: it was never applied.)
 A run that reads nothing (yt-dlp answered nothing, raised before the first short, or listed entries of which
 none is a video) fails and keeps the previous file. Its error line says which, by the class of the exception
 and never by its message: yt-dlp's quote the address of the channel.
+
+The file of the run before keeps the shorts the tab no longer lists. One that is there and cannot be read
+whole ends the run before the channel is asked, and nothing is written over it (T-496): until 2026-12-09 it
+was replaced by what the run read, and every older short was lost.
 """
 
 import argparse
-import json
 import os
 from datetime import datetime
 from typing import Any
@@ -30,6 +33,7 @@ from urllib.parse import urlparse
 
 import yt_dlp
 
+from src.etl.previous_file import read_previous
 from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -173,8 +177,24 @@ def get_video_metadata(channel_url: str, limit: int) -> list[dict[str, Any]] | N
     return videos
 
 
+def previous_videos(output_file: str) -> list[dict[str, Any]]:
+    """The shorts of the file of the run before, among them the ones the tab no longer lists; empty before the first run.
+
+    Raises:
+        ETLError: The file is there and cannot be read whole: the run ends here, before the channel is asked, and the
+            file is left as it is.
+    """
+    previous = read_previous(output_file, what="list of shorts", shape=list, each=dict, logger=logger)
+    return [] if previous is None else previous
+
+
 def main(args: argparse.Namespace) -> None:
-    """Read the channel's shorts once; the exit code tells the scheduler whether the file is fresh."""
+    """Read the channel's shorts once; the exit code tells the scheduler whether the file is fresh.
+
+    Raises:
+        RuntimeError: The channel's shorts could not be read; the previous file is kept.
+        ETLError: The previous file is there and cannot be read whole; the channel is not asked.
+    """
     logger.info("Starting YouTube Shorts Metadata ETL")
 
     project_root = get_project_root()
@@ -183,6 +203,10 @@ def main(args: argparse.Namespace) -> None:
     # Extract channel name for directory
     channel_name = get_channel_name(TARGET_CHANNEL_URL)
     output_dir = os.path.join(base_output_dir, channel_name)
+    output_file = os.path.join(output_dir, "youtube_videos.json")
+
+    # The file of the run before is read before the channel is asked: one that cannot be read whole ends the run here
+    existing_videos = previous_videos(output_file)
 
     # Fetch videos
     videos = get_video_metadata(TARGET_CHANNEL_URL, args.limit)
@@ -200,22 +224,7 @@ def main(args: argparse.Namespace) -> None:
     # Made only once there is something to save
     ensure_directories([output_dir])
 
-    # Save to JSON
-    output_file = os.path.join(output_dir, "youtube_videos.json")
-
-    # Merge with existing if needed, or just overwrite?
-    # Usually overwrite is cleaner for a "latest state" view, but appending new ones is good for history.
-    # The dashboard loads this JSON. Let's merge by ID.
-
-    existing_videos = []
-    if os.path.exists(output_file):
-        try:
-            with open(output_file, encoding="utf-8") as f:
-                existing_videos = json.load(f)
-        except Exception:  # broad by design: an unreadable previous file is replaced, as it always was
-            pass
-
-    # Create dict by ID
+    # The shorts the tab no longer lists are kept from the file of the run before; the rest are merged by id
     video_map = {v["id"]: v for v in existing_videos}
 
     # Update/Add new videos

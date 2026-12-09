@@ -6,7 +6,9 @@ others still load. The output is one record per session in
 ``data/cinema/cinema_sessions_latest.json``: film, cinema, city, day, time,
 version, format and the links the listing publishes. A price is stored only
 when a listing prints one — none does today — and ``first_detected_at`` is
-kept from run to run.
+kept from run to run: the file of the run before is read whole before the
+run writes, and one that cannot be read whole ends the run with its error
+(T-496).
 
 One page is not a listing of sessions: FilmAffinity's list of the films on
 release, with the day each came out. It is read once, before the sources, and
@@ -15,7 +17,6 @@ for a session of FilmAffinity, by title for the others. No session gets a
 date any other way; the rule and its reason are in ``CinemaSession``.
 """
 
-import json
 import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -27,6 +28,7 @@ from pydantic import ValidationError
 from src.etl.base import BaseETL
 from src.etl.cinema import babel, exhicine, filmaffinity, filmoteca
 from src.etl.cinema.common import ListingResult, PageFetcher, drop_past_days, today
+from src.etl.previous_file import read_previous
 from src.models.cinema import CinemaSession, session_id, sessions_key_of
 from src.utils.file_system import write_json_whole
 
@@ -161,17 +163,19 @@ class CinemaSessionsETL(BaseETL[dict[str, Any], CinemaSession]):
         self.logger.info("Cinema: saved %d sessions of %d cinemas to %s", len(records), len({record["cinema"] for record in records}), self.output_file)
 
     def _previous_sessions(self) -> dict[str, dict[str, Any]]:
-        """The sessions of the previous run by id, or nothing when there is no previous output."""
-        if not self.output_file.exists():
+        """The sessions of the file of the run before by id, or nothing when there is no file.
+
+        When each session was first detected is what only that file holds: a file that is there and cannot be read whole ends
+        the reading with its error before anything is written (T-496). Until 2026-12-09 it answered nothing, with a line of
+        warning or with none, and the run wrote the file again with every session detected anew.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
+        """
+        previous = read_previous(self.output_file, what="list of sessions", shape=list, each=dict, logger=self.logger, etl_name=self.name, phase="transform")
+        if previous is None:  # the file is missing, as before the first run
             return {}
-        try:
-            previous = json.loads(self.output_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            self.logger.warning("Cinema: previous output could not be read, every session is detected anew: %s", exc)
-            return {}
-        if not isinstance(previous, list):
-            return {}
-        return {str(record["id"]): record for record in previous if isinstance(record, dict) and record.get("id")}
+        return {str(record["id"]): record for record in previous if record.get("id")}
 
 
 def _write_json(path: Path, payload: Any) -> None:

@@ -12,12 +12,22 @@ from unittest.mock import Mock
 
 import pytest
 
+from src.etl.previous_file import ENDS_HERE
 from src.etl.stl import common
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.stl import StlModel
 
 SNAPSHOT = datetime(2026, 12, 1, 6, 0, tzinfo=timezone.utc)
 SNAPSHOT_TEXT = "2026-12-01T06:00:00Z"
 PUBLISHED = datetime(2023, 8, 12, 17, 12, 11, tzinfo=timezone.utc)
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
 
 
 def _item(**overrides: Any) -> dict[str, Any]:
@@ -123,20 +133,17 @@ class TestLoadFirstSeen:
     def test_a_missing_file_contributes_nothing(self, tmp_path: Path):
         assert common.load_first_seen([tmp_path / "never_written.json"]) == {}
 
-    def test_a_broken_file_contributes_nothing_with_a_warning(self, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    def test_a_file_that_cannot_be_read_ends_the_reading_and_names_it(self, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        """The table of ``test_unreadable_previous_file.py`` proves the reading way by way: here that the line names the file, which is one among the listings'."""
         broken = tmp_path / "printables_popular_latest.json"
         broken.write_text("{not json", encoding="utf-8")
 
-        with caplog.at_level(logging.WARNING):
-            assert common.load_first_seen([broken]) == {}
+        with caplog.at_level(logging.WARNING, logger=common.logger.name), pytest.raises(ETLError) as caught:
+            common.load_first_seen([broken])
 
-        assert any("printables_popular_latest.json" in record.message for record in caplog.records)
-
-    def test_a_file_that_is_not_a_list_contributes_nothing(self, tmp_path: Path):
-        odd = tmp_path / "printables_popular_latest.json"
-        odd.write_text(json.dumps({"items": []}), encoding="utf-8")
-
-        assert common.load_first_seen([odd]) == {}
+        reason = f"The file of the run before (printables_popular_latest.json) could not be read whole (JSONDecodeError: {_what_the_decoder_says('{not json')}): {ENDS_HERE}"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        assert [record.getMessage() for record in caplog.records] == [reason]
 
     def test_a_record_without_a_url_or_a_date_is_skipped(self, tmp_path: Path):
         path = tmp_path / "printables_popular_latest.json"

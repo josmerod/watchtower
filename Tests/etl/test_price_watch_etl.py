@@ -14,10 +14,13 @@ import pytest
 import requests
 
 from src.alerts import rules_store
+from src.etl.previous_file import ENDS_HERE
 from src.etl.price_watch import common, history, state
 from src.etl.price_watch import price_watch_etl as etl
 from src.etl.price_watch.adapters import camelcamelcamel, chollometro, shopmania
 from src.etl.price_watch.adapters.base import Adapter, Offer
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.price_watch import Condition, WatchProduct
 from Tests.etl import etl_log_types_support as s
 
@@ -307,13 +310,44 @@ def test_chollometro_is_due_every_cycle_and_the_others_once_a_utc_day():
     assert state.is_due("amazon", "not a date", NOW) is True
 
 
-def test_the_state_file_round_trips_and_a_damaged_one_dates_nothing(root: Path):
+def test_the_state_file_round_trips_and_a_damaged_one_dates_nothing_and_says_it(root: Path, caplog: pytest.LogCaptureFixture):
+    """The state only paces the requests: a damaged one is no error, everything is read again in that run, and one line at WARNING says so (T-496).
+    Until 2026-12-09 it said nothing."""
     path = root / "s.json"
     state.write_state(path, state.record(state.record({}, "mx", "amazon", NOW), "mx", "chollometro", LATER))
     assert state.read_state(path) == {"mx/amazon": NOW.isoformat(), "mx/chollometro": LATER.isoformat()}
     path.write_text("{broken", encoding="utf-8")
-    assert state.read_state(path) == {}
-    assert state.read_state(root / "missing.json") == {}
+
+    with caplog.at_level(logging.WARNING, logger=state.logger.name):
+        assert state.read_state(path) == {}
+        assert state.read_state(root / "missing.json") == {}
+
+    said = "The state of the price watch could not be read (JSONDecodeError: " + _what_the_decoder_says("{broken") + "): every product and platform is read in this run"
+    assert [record.getMessage() for record in caplog.records] == [said]  # the missing file is the first run: nothing loud
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def _refuses_to_open(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    """Make the system refuse to open ``path``, and no other file."""
+    read_text = Path.read_text
+
+    def refusing(this_path: Path, *args: object, **keywords: object) -> str:
+        if this_path == path:
+            raise PermissionError("denied")
+        return read_text(this_path, *args, **keywords)
+
+    monkeypatch.setattr(Path, "read_text", refusing)
+
+
+def _tree(folder: Path) -> dict[str, bytes]:
+    """Every file under ``folder``, with its bytes."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
 
 # --- The history ---
@@ -336,10 +370,46 @@ def test_a_reading_of_a_new_day_is_appended_and_a_lower_one_of_the_same_day_too(
 
 
 def test_a_damaged_line_of_the_history_is_skipped_not_fatal(root: Path):
+    """The file is appended to and never rewritten: a line a run that died left half written loses nothing else."""
     path = root / "h.json"
     path.write_text('{"date": "2026-11-30", "platform": "amazon", "price": 90.0}\nnot json\n{"date": "2026-12-01", "platform": "amazon", "price": 85.0}\n', encoding="utf-8")
     assert [r["price"] for r in history.read_history(path)] == [90.0, 85.0]
     assert history.read_history(root / "missing.json") == []
+
+
+def test_a_history_that_cannot_be_opened_ends_its_reading_with_an_error(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    """A history taken as empty makes the lowest price of the brief the price of today: a file that is there and cannot be read never is (T-496)."""
+    path = root / "history" / "mx-keys-s.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"date": "2026-11-30", "platform": "amazon", "price": 90.0}\n', encoding="utf-8")
+    _refuses_to_open(monkeypatch, path)
+
+    with caplog.at_level(logging.WARNING, logger=history.logger.name), pytest.raises(ETLError) as caught:
+        history.read_history(path)
+
+    reason = f"The file of the run before (mx-keys-s.json) could not be read whole (PermissionError: denied): {ENDS_HERE}"
+    assert error_text(caught.value) == f"ETLError: {reason}"
+    assert [record.getMessage() for record in caplog.records] == [reason]
+
+
+def test_a_history_that_cannot_be_read_ends_the_run_before_any_platform_is_asked(root: Path, fetch: Fetcher, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The history of the first product of the list cannot be opened: the cycle ends there, through ``main()``, no platform is asked, and neither the
+    snapshot nor the state is written (T-496). Until 2026-12-09 the history was taken as empty and the run ended well."""
+    write_list(root, [LIST[1], LIST[0]])
+    data = root / "data" / "price_watch"
+    (data / "history").mkdir(parents=True)
+    held = data / "history" / "m705.json"
+    held.write_text('{"date": "2026-11-30", "platform": "shopmania", "price": 41.0, "currency": "EUR"}\n', encoding="utf-8")
+    _refuses_to_open(monkeypatch, held)
+    before = _tree(data)
+
+    with caplog.at_level(logging.WARNING, logger=common.logger.name):
+        assert etl.main() == 1
+
+    reason = f"The file of the run before (m705.json) could not be read whole (PermissionError: denied): {ENDS_HERE}"
+    assert [(record.levelno, record.getMessage()) for record in caplog.records if record.levelno >= logging.WARNING] == [(logging.ERROR, reason), (logging.ERROR, f"Price watch ETL failed: ETLError: {reason}")]
+    assert fetch.calls == []
+    assert _tree(data) == before
 
 
 # --- The list ---

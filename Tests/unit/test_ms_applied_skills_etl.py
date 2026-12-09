@@ -15,6 +15,7 @@ from src.config.settings import get_settings
 from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has used its retries
 from src.etl.courses import ms_applied_skills_etl as ms
 from src.etl.courses.ms_applied_skills_etl import MsAppliedSkillsETL
+from src.exceptions.base import error_text
 from Tests.etl import etl_log_types_support as s
 from Tests.etl.clocks import madrid_clock, utc_clock
 
@@ -267,6 +268,32 @@ def test_through_a_run_the_record_says_the_class_and_the_status_and_the_previous
     assert [(detail["type"], detail["message"]) for detail in summary["errors_detail"]] == [("HTTPError", "HTTPError 503")]
     assert "example.invalid" not in json.dumps(summary) and "NOT-A-REAL-KEY" not in json.dumps(summary)
     assert etl.output_file.read_text(encoding="utf-8") == '[{"title": "Kept"}]'
+
+
+CUT = b'[{"title": "Kept from the run bef'  # cut where a run died while writing: not JSON
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def test_an_etl_built_over_a_file_of_the_run_before_that_cannot_be_read_ends_with_error_before_any_run(tmp_path, caplog):
+    """T-496. The ETL reads the file of the run before as it is built, to keep when each credential was first detected. The file was cut where a run died. Until 2026-12-09 a line of warning answered an empty state, and the next run wrote the file again with the credentials of that run alone: every instant of detection of the runs before was lost, and the run ended well. The building ends with ``ETLError``, and the file stays byte for byte."""
+    output_file = tmp_path / "data" / "courses" / "ms_applied_skills.json"
+    output_file.parent.mkdir(parents=True)
+    output_file.write_bytes(CUT)
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(CUT.decode())}): the run ends here and leaves the file as it is"
+
+    with caplog.at_level(logging.WARNING, logger=ms.logger.name):
+        with pytest.raises(ETLError) as caught:
+            MsAppliedSkillsETL()
+
+    assert error_text(caught.value) == f"ETLError: {reason}"
+    assert output_file.read_bytes() == CUT
+    assert s.loud(caplog, ms.logger.name) == [s.Said("ERROR", reason, False)]
 
 
 # --- The stamps of a credential name their zone (T-409) ------------------------------------------------------------------

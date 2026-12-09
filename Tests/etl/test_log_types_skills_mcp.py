@@ -78,10 +78,13 @@ def _ranking() -> common.Ranking:
     return common.Ranking(stem="toy", label="toy", url=ADDRESS, parse=json.loads, build=lambda entries, snapshot_at, first_seen: [], model=RankedItemModel)
 
 
+OLD_FILE = '[{"title": "the old file"}]'  # a file of a former run holds records, as the loop writes them
+
+
 def _previous_file(tmp_path: Path) -> Path:
     """The file of a former run, which a failed run must leave as it is."""
     previous = tmp_path / "toy_latest.json"
-    previous.write_text("[1]", encoding="utf-8")
+    previous.write_text(OLD_FILE, encoding="utf-8")
     return previous
 
 
@@ -107,7 +110,7 @@ def test_a_run_whose_ranking_cannot_be_fetched_writes_nothing_and_fails_as_befor
         written = common.run_rankings((_ranking(),), source="Toy", now=SNAPSHOT, output_dir=tmp_path)
 
     assert written == {"toy": 0}
-    assert previous.read_text(encoding="utf-8") == "[1]"
+    assert previous.read_text(encoding="utf-8") == OLD_FILE
     assert [path.name for path in tmp_path.iterdir()] == ["toy_latest.json"]  # no snapshot of nothing
     assert [line.message for line in s.loud(caplog, COMMON)] == ["Could not fetch the Toy ranking: ConnectionError", "No answer from Toy for the toy ranking: toy_latest.json is left as it was"]
     with pytest.raises(RuntimeError, match="Toy ETL read nothing"):
@@ -124,6 +127,6 @@ def test_a_ranking_whose_answer_carries_no_list_is_logged_without_its_address(mo
         written = common.run_rankings((_ranking(),), source="Toy", now=SNAPSHOT, output_dir=tmp_path)
 
     assert written == {"toy": 0}
-    assert previous.read_text(encoding="utf-8") == "[1]"
+    assert previous.read_text(encoding="utf-8") == OLD_FILE
     assert [line.message for line in s.loud(caplog, COMMON)] == ["The toy ranking of Toy carries no usable list: the page changed or is blocked; toy_latest.json is left as it was"]
     says_nothing_of_it(caplog.text, *as_logged(caplog))

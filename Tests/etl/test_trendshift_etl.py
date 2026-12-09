@@ -19,6 +19,9 @@ import requests
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.github import trendshift_etl as etl
+from src.etl.previous_file import ENDS_HERE
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.github import TrendshiftRepoModel
 from Tests.etl import etl_log_types_support as s
 
@@ -116,12 +119,21 @@ READ_NOTHING = "Trendshift ETL read nothing: "
 CHALLENGE = "<html><head><title>Just a moment</title></head></html>"
 # The page without its ranking: the site redesigned it, or serves something else to a plain client.
 PAGE_WITHOUT_THE_LIST = "<html><body><h1>Trendshift</h1>A redesigned page</body></html>"
+CUT = b'[{"full_name": "a/first", "first_seen": "2026-11-27T08'  # cut where a run died while writing: not JSON
+HOW_IT_IS_READ = "The file of the run before (trendshift_weekly_latest.json) could not be read whole (JSONDecodeError: "  # the line of the day, without what the decoder says
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
 
 
 def _previous_rankings(folder: Path) -> dict[str, bytes]:
-    """A previous ``_latest`` file per fetched ranking, as a run that read nothing must leave them."""
+    """A previous ``_latest`` file per fetched ranking, as a run that read nothing must leave them: records, as the ETL writes them."""
     for period in FETCHED:
-        (folder / f"trendshift_{period}_latest.json").write_text(f"[the previous {period} ranking]", encoding="utf-8")
+        (folder / f"trendshift_{period}_latest.json").write_text(json.dumps([{"full_name": f"owner/kept-of-{period}", "first_seen": "2026-11-20T08:30:00Z"}]), encoding="utf-8")
     return _tree(folder)
 
 
@@ -481,7 +493,7 @@ class TestLoadFirstDetected:
         older = tmp_path / "trendshift_weekly_latest.json"
         latest = tmp_path / "trendshift_daily_latest.json"
         older.write_text(json.dumps([{"full_name": "a/first", "first_seen": "2026-11-20T08:30:00Z"}, {"full_name": "a/second", "first_seen": "2026-11-21T08:30:00Z"}]), encoding="utf-8")
-        latest.write_text(json.dumps([{"full_name": "a/first", "first_seen": "2026-11-27T08:30:00Z"}, {"full_name": "a/third", "first_seen": "not a date"}, "junk"]), encoding="utf-8")
+        latest.write_text(json.dumps([{"full_name": "a/first", "first_seen": "2026-11-27T08:30:00Z"}, {"full_name": "a/third", "first_seen": "not a date"}]), encoding="utf-8")
 
         stamps = etl.load_first_seen([latest, older])
 
@@ -501,17 +513,17 @@ class TestLoadFirstDetected:
     def test_a_missing_file_contributes_nothing(self, tmp_path: Path):
         assert etl.load_first_seen([tmp_path / "trendshift_daily_latest.json"]) == {}
 
-    def test_a_broken_file_contributes_nothing_but_warns(self, tmp_path: Path, caplog: pytest.LogCaptureFixture):
-        broken = tmp_path / "trendshift_daily_latest.json"
-        broken.write_text("{not json", encoding="utf-8")
+    def test_a_file_that_cannot_be_read_ends_the_reading_and_names_it(self, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+        """The table of ``test_unreadable_previous_file.py`` proves the reading way by way: here that the line names the file, which is one among the rankings'."""
         odd = tmp_path / "trendshift_weekly_latest.json"
         odd.write_text(json.dumps({"records": []}), encoding="utf-8")
 
-        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
-            assert etl.load_first_seen([broken, odd]) == {}
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(ETLError) as caught:
+            etl.load_first_seen([odd])
 
-        assert "Could not read trendshift_daily_latest.json to keep the first-seen dates" in caplog.text
-        assert "trendshift_weekly_latest.json is not a list of records" in caplog.text
+        reason = "The file of the run before (trendshift_weekly_latest.json) could not be read whole (ValueError: the file holds no list of records): the run ends here and leaves the file as it is"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        assert [record.getMessage() for record in caplog.records] == [reason]
 
 
 class TestSaveTrendshift:
@@ -640,6 +652,25 @@ class TestFetchTrendshiftPeriod:
 
 class TestRun:
     """A whole run against the saved pages."""
+
+    def test_a_previous_file_that_cannot_be_read_ends_the_run_before_any_ranking_is_asked(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+        """The first sightings are nowhere else once the files are written again: a run that cannot read one of them ends there, through the
+        wrapper of ``main()``, asks nothing and writes nothing (T-496)."""
+        monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+        cut = tmp_path / "data" / "github" / "trendshift_weekly_latest.json"
+        cut.parent.mkdir(parents=True)
+        cut.write_bytes(CUT)
+        before = _tree(tmp_path)
+        calls = _serve_pages(monkeypatch, *FETCHED)
+
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(ETLError) as caught:
+            etl.main()
+
+        reason = f"{HOW_IT_IS_READ}{_what_the_decoder_says(CUT.decode('utf-8'))}): {ENDS_HERE}"
+        assert error_text(caught.value) == f"ETLError: {reason}"
+        assert [(record.levelno, record.getMessage()) for record in caplog.records if record.name == etl.logger.name] == [(logging.ERROR, reason), (logging.ERROR, f"Trendshift ETL failed: ETLError: {reason}")]
+        assert calls == []
+        assert _tree(tmp_path) == before
 
     def test_writes_a_snapshot_and_the_latest_file_for_each_period(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _no_polite_wait: list[float]):
         calls = _serve_pages(monkeypatch, *FETCHED)

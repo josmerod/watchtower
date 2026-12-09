@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.ecommerce import GumroadProduct, GumroadRawData
@@ -244,25 +245,17 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         refuses. Until 2026-12-08 the first answered an empty list and the second left its record out, with a line of error or one
         of warning, and ``load()`` went on to write the JSON and the CSV with what the run read alone: the products of the file were
         lost, all at once or one by one, and the run ended well. The base class asks ``load()`` again three times over a run; the
-        file fails the same way each time, and the run ends with ``ETLError`` and leaves the file as it is.
+        file fails the same way each time, and the run ends with ``ETLError`` and leaves the file as it is. The reading of the file
+        is ``read_previous``, shared with every ETL that keeps what only its file holds (T-496).
 
         Raises:
             ETLError: The file of the run before could not be read whole, or one of its records is not a product the model takes.
         """
         json_file = self.output_dir / "gumroad_free_products.json"
 
-        if not json_file.exists():
+        data = read_previous(json_file, what="list of products", shape=list, logger=self.logger, etl_name=self.name, phase="load")
+        if data is None:  # the file is missing, as before the first run that loads
             return []
-
-        try:
-            with open(json_file, encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, list):
-                raise ValueError("the file holds no list of products")
-        except (OSError, ValueError) as e:
-            reason = f"The file of the run before could not be read whole ({error_text(e)}): the run ends here and leaves the file as it is"
-            self.logger.error(reason)
-            raise ETLError(reason, etl_name=self.name, phase="load") from e
 
         # Convert to GumroadProduct objects. A stamp of the file comes in as it was written, with Z, with an offset or
         # without its zone: the model reads it as the instant it names, in UTC (``Stamp``)

@@ -58,7 +58,7 @@ ALWAYS run Python through **uv** so the locked environment is used.
   ruff. Do not reintroduce black or flake8.
 - Docstrings are Google-style by convention; the `D` rules are not enabled yet.
 - Type hints for **Python 3.11+**, modern syntax (`list[...]`, `X | None`).
-- **Logging:** a module takes its own logger one way: `logger = get_logger(__name__)` from `src/utils/logging`, at module level. That holds for an imported module only: the orchestrator runs each script of the cycle by its own path, where `__name__` is `__main__`, so such a script names its logger explicitly (`get_logger("src.etl.<package>.<module>")`) and sends no record through the root logger (`Tests/unit/test_etl_logger_names.py` fails both; T-388). The first `get_logger` call in a process configures the root logger (level, stdout, rotating `logs/watchtower.log`), and a plain `logging.getLogger(...)` never does: without a `get_logger` call earlier in the process the records go to stderr alone and never to the file. `logging.getLogger(...)` is for loggers a module does not own and only tunes, such as the root logger or a library's (`urllib3`).
+- **Logging:** a module takes its own logger one way: `logger = get_logger(__name__)` from `src/utils/logging`, at module level. That holds for an imported module only: the orchestrator runs each script of the cycle by its own path, where `__name__` is `__main__`, so such a script names its logger explicitly (`get_logger("src.etl.<package>.<module>")`; a script at the root or under `scripts/` names its path from the root, as `run_backup` does) and sends no record through the root logger (`Tests/unit/test_etl_logger_names.py` fails both, and reads every `.py` of the tree outside `Tests`; T-388, T-497). A logger that a class builds for each of its instances names the path of the module of its class first, then what tells one instance from another — its name, or the class where it has none (`get_logger(f"{type(self).__module__}.{name}")`; `Tests/unit/test_instance_logger_names.py`; T-497). The first `get_logger` call in a process configures the root logger (level, stdout, rotating `logs/watchtower.log`), and a plain `logging.getLogger(...)` never does: without a `get_logger` call earlier in the process the records go to stderr alone and never to the file. `logging.getLogger(...)` is for loggers a module does not own and only tunes, such as the root logger or a library's (`urllib3`).
 - **Stamps:** every stamp written into `data/` is UTC and names its zone
   (`utc_stamp()` writes, `read_stamp()` reads, in `src/utils/datetime_utils.py`),
   and every reader accepts one with a zone and one without. The fields of the
@@ -92,9 +92,10 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-06, after PR #139; re-check before quoting them.
+Counts were measured on 2026-12-06, after PR #139 (the modules of the
+ETL, again on 2026-12-09, with T-496); re-check before quoting them.
 
-- **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 206
+- **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 207
   modules, every `.py` file under it, `__init__.py` included). Of the
   modules, 123 are the ETL scripts of the cycle; helpers that are not
   scripts, such as `news/_feed.py` and `run_summary.py`, count as modules.
@@ -212,6 +213,21 @@ nothing at all could be read; a legitimately empty answer keeps exit 0.
 Never catch a request error and return an empty list: the orchestrator
 prints `SUCCESS` and the source goes stale unseen. Test the refusal too (a
 failed request ends non-zero and writes nothing).
+
+**Read the file of the run before whole.** A run that merges what it reads
+into the file of the run before, or keeps from that file what the source
+does not give again (a first sighting, a record no longer listed, the rows
+of a registry that gave none), reads it through `read_previous()`
+(`src/etl/previous_file.py`): a file that is there and cannot be read whole
+ends the run with `ETLError` before anything is asked or written. Never
+answer an empty value from a handler around that reading: the run writes
+the file again from what it read alone, and what only the file held is
+lost, with `SUCCESS`. A cache, which the source gives again, is not read
+through it. `Tests/unit/test_previous_file_readers.py` walks `src/etl` and
+`src/watchers` and fails on a reader that still takes a file as empty and
+is not on its list with its reason, and on a row whose reader is gone;
+`Tests/etl/test_unreadable_previous_file.py` holds a table with every
+strict reader and each way a file cannot be read — add a row for a new one.
 
 The `etl-pipeline` skill has the full procedure.
 

@@ -24,6 +24,7 @@ if str(REPO_ROOT) not in sys.path:
 from src.config.settings import get_settings
 from src.etl import circuit_breaker as breaker_module  # for the name of the logger of the module of the breaker: read off it, never typed (T-491)
 from src.etl import spanish_public_aid
+from src.etl.previous_file import ENDS_HERE
 from src.etl.spanish_public_aid import _portal_base
 from src.etl.spanish_public_aid._portal_base import (
     PortalAidETL,
@@ -74,6 +75,13 @@ def _no_wait(monkeypatch) -> list:
 def _said_loudly(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str, str]]:
     """``(level, logger, message)`` of each line at WARNING or above that the test captured."""
     return [(record.levelname, record.name, record.getMessage()) for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
 
 
 class FakePortal(PortalAidETL):
@@ -632,15 +640,30 @@ class TestFirstSeen:
         by_id = {m.id: m.first_seen_date for m in etl.transform([_call("old"), _call("new")])}
         assert by_id == {"old": date(2026, 12, 2), "new": date(2026, 12, 5)}
 
-    def test_an_unreadable_previous_file_dates_every_record_today(self):
+    def test_a_previous_file_that_cannot_be_read_ends_the_run_and_writes_nothing(self, caplog):
+        """The first days are nowhere else once the file is written again: a run that cannot read it ends there with ``ETLError`` and writes nothing (T-496).
+        The table of ``test_unreadable_previous_file.py`` proves the reading way by way."""
         etl = FakePortal()
-        etl.latest_file.write_text("{not json", encoding="utf-8")
-        assert etl._previous_first_seen() == {}
-        assert [m.first_seen_date for m in etl.transform([_call("u")])] == [self.TODAY]
+        etl.extracted = [_call("u")]
+        held = b'{"metadata": {}, "items": [{"id": "old", "first_seen_date": "2026-11-2'  # cut where a run died while writing: not JSON
+        etl.latest_file.write_bytes(held)
 
-    def test_previous_first_seen_reads_the_items_and_ignores_the_rest(self):
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            assert run_portal(etl) == 1
+
+        reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(held.decode('utf-8'))}): {ENDS_HERE}"
+        said = [line for line in _said_loudly(caplog) if line[1] == etl.logger.name]  # the lines of the portal alone: the logger of performance says its own
+        assert said == [  # the reading, then the two lines of the failure (the stage and the wrapper)
+            ("ERROR", etl.logger.name, reason),
+            ("ERROR", etl.logger.name, f"transform failed after 1 attempt: ETLError: {reason}"),
+            ("ERROR", etl.logger.name, f"fake failed: ETLError: ETL process 'spanish_public_aid_fake' failed: ETLError: {reason}"),
+        ]
+        assert etl.latest_file.read_bytes() == held
+        assert [path.name for path in etl.records_dir.iterdir()] == [etl.latest_file.name]  # no dated file of this run
+
+    def test_previous_first_seen_reads_the_items_and_skips_those_without_a_day(self):
         etl = FakePortal()
-        items = [{"id": "a", "first_seen_date": "2026-11-20"}, {"id": "b", "first_seen_date": None}, {"id": "c"}, "junk", {"first_seen_date": "2026-11-21"}]
+        items = [{"id": "a", "first_seen_date": "2026-11-20"}, {"id": "b", "first_seen_date": None}, {"id": "c"}, {"first_seen_date": "2026-11-21"}]
         etl.latest_file.write_text(json.dumps({"metadata": {}, "items": items}), encoding="utf-8")
         assert etl._previous_first_seen() == {"a": date(2026, 11, 20)}
 
@@ -788,9 +811,12 @@ class TestOneNamePerPortal:
         stale_record = etl.records_dir / "spanish_public_aid_fake_20260101_000000.json"
         stale_summary = etl.output_dir / "run_summary_20260101_000000.json"
         kept_record = etl.records_dir / "spanish_public_aid_fake_latest.json"
-        for path in (stale_record, stale_summary, kept_record):
+        for path in (stale_record, stale_summary):
             path.write_text("{}", encoding="utf-8")
             os.utime(path, (old, old))
+        # The latest file as the ETL writes it: the run reads it back for the first-seen dates before anything is written (T-496)
+        kept_record.write_text(json.dumps({"metadata": {}, "items": [{"id": "kept", "first_seen_date": "2026-01-01"}]}), encoding="utf-8")
+        os.utime(kept_record, (old, old))
         etl.extracted = [_call("c")]
         etl.run()
         assert not stale_record.exists() and not stale_summary.exists()

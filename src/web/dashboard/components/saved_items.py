@@ -21,6 +21,7 @@ from dash import Input, Output
 
 from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_frames, error_text
+from src.exceptions.etl import ETLError
 from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
@@ -94,17 +95,46 @@ def is_saved(h: str) -> bool:
     return any(item.get("hash") == h for item in _snapshot())
 
 
+NOTHING_CHANGED = "nothing was changed, and the file is left as it is"
+
+
+def _records_to_write() -> list[dict[str, Any]]:
+    """The saved records as the file holds them, read again right before they are written with one more or one fewer.
+
+    A file that is not there gives an empty list: the first star. A file that is there and cannot be read whole, or that
+    holds no list of records, ends the toggle with an error. Until 2026-12-09 such a file was taken as empty, and the
+    click that followed wrote it again with that one record alone: every other star was lost (found by the census of
+    T-496 outside ``src/etl``). The stars are the user's own work, and nowhere else. The page keeps reading the file
+    the lenient way (``_snapshot``): a file that cannot be read shows no star.
+
+    Raises:
+        ETLError: The file is there and cannot be read whole, or holds no list of records.
+    """
+    if _file_stamp() is None:
+        return []
+    try:
+        data = json.loads(SAVED_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # not text, or cannot be opened
+        raise ETLError(f"The saved items file is there and cannot be read whole ({error_text(exc)}): {NOTHING_CHANGED}") from exc
+    if not isinstance(data, list) or not all(isinstance(record, dict) for record in data):
+        raise ETLError(f"The saved items file is there and holds no list of records: {NOTHING_CHANGED}")
+    return data
+
+
 def toggle_saved(item: dict[str, Any]) -> bool:
     """Star or unstar an item; returns the new saved state.
 
     Args:
         item: Dict with at least ``url`` or ``title``; ``source`` and ``tab``
             optional (``tab`` records the originating dashboard tab).
+
+    Raises:
+        ETLError: The saved file is there and cannot be read whole, or holds no list of records; nothing was changed.
     """
     global _saved_writes
     h = item_hash(item.get("url") or item.get("link"), item.get("title") or item.get("name"))
     with _lock:
-        saved = load_saved()
+        saved = _records_to_write()
         remaining = [s for s in saved if s.get("hash") != h]
         if len(remaining) == len(saved):
             record = {

@@ -192,6 +192,7 @@ def _linkedin(root: Path, monkeypatch) -> whole.Saver:
     module = _module("src.etl.courses.linkedin_learning_etl")
     etl = whole.etl_without_a_run("src.etl.courses.linkedin_learning_etl", "LinkedInLearningETL", root / "data" / "linkedin_learning" / "output")
     etl.data_dir.mkdir(parents=True)
+    etl.name = "linkedin_learning"  # the reading of the file of the run before names its ETL in the error it ends with (T-496)
     whole.freeze_clock(module, monkeypatch, STAMP)
     return whole.saver(
         etl.load,
@@ -302,6 +303,7 @@ def _pluralsight(root: Path, monkeypatch) -> whole.Saver:
     file: the same course twice gives the file of the run before. The folder is the base class that makes it."""
     etl = whole.etl_without_a_run("src.etl.goldigging.goldigging_pluralsight_courses", "PluralsightETL", root / "data" / "pluralsight_courses" / "output")
     etl.output_dir.mkdir(parents=True)
+    etl.name = "pluralsight_courses"  # the reading of the file of the run before names its ETL in the error it ends with (T-496)
     return whole.saver(etl.load, root / "data" / "pluralsight_courses", default="str", good=lambda **extra: [whole.record(url="https://example.test/1", scraped_at="2026-12-06T06:00:00+00:00", **extra)])
 
 

@@ -29,12 +29,13 @@ STAMP = datetime(2026, 12, 6, 6, 0, 0)  # the dated copy keeps one name from one
 
 
 def _etl(key: str, folder, monkeypatch):
-    """The ETL with only what ``load`` reads: where it writes, its metrics and its logger. No request leaves: ``load`` makes none."""
+    """The ETL with only what ``load`` reads: where it writes, its metrics, its name and its logger. No request leaves: ``load`` makes none."""
     module = importlib.import_module(ETLS[key][0])
     cls = getattr(module, ETLS[key][1])
     etl = cls.__new__(cls)
     etl.output_dir = folder / "out"
     etl.output_dir.mkdir()
+    etl.name = key  # the registry names itself when its file of the run before cannot be read (T-496)
     etl.logger = logging.getLogger(f"test.json_whole.{key}")
     etl.api_metrics = getattr(module, next(name for name in vars(module) if name.endswith("MetricsModel")))()
     monkeypatch.setattr(module, "utc_now", lambda: STAMP)
@@ -51,11 +52,13 @@ def test_a_good_run_writes_the_three_files_whole(tmp_path, monkeypatch, key):
     """The dated copy and the latest one hold the same text the dump in place wrote; no temporary file is left behind."""
     stem = ETLS[key][2]
     etl = _etl(key, tmp_path, monkeypatch)
-    whole.previous(etl.output_dir / f"{stem}_latest.json")
+    latest = etl.output_dir / f"{stem}_latest.json"
+    whole.previous(latest)
+    if key == "package_registry":
+        latest.write_bytes(b"[]")  # its latest file is a list of rows, and one of another shape ends the load (T-496)
 
     etl.load(GOOD)
 
-    latest = etl.output_dir / f"{stem}_latest.json"
     (dated,) = etl.output_dir.glob(f"{stem}_2*.json")
     assert latest.read_text(encoding="utf-8") == whole.text_of([GOOD[0].model_dump(mode="json")])
     assert dated.read_bytes() == latest.read_bytes()

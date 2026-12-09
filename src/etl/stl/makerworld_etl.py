@@ -323,6 +323,8 @@ def run(now: datetime | None = None, listings: tuple[StlList, ...] = FETCH_LISTI
     Raises:
         RuntimeError: When not one listing gave a design. Nothing was saved,
         and the previous files are left in place.
+        ETLError: When a previous file cannot be read whole (``load_first_seen``).
+        No page was opened and nothing was saved.
     """
     folder = Path(output_dir) if output_dir is not None else common.data_folder()
     snapshot_at = now or datetime.now(UTC)

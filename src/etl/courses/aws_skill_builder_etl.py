@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.models.course import AwsSkillBuilderModel
 from src.utils.file_system import write_json_whole
@@ -197,14 +198,17 @@ class AwsSkillBuilderETL(BaseETL[dict[str, Any], dict[str, Any]]):
         return courses
 
     def _load_previous_records(self) -> dict[str, dict[str, Any]]:
-        """The courses of earlier runs, by URL. Records without a language predate the Spanish/English split and are dropped."""
-        if not self.courses_file.exists():
-            return {}
-        try:
-            with open(self.courses_file, encoding="utf-8") as f:
-                old_data = json.load(f)
-        except Exception as e:
-            logger.warning(f"Failed to load existing AWS courses: {e}")
+        """The courses of earlier runs, by URL. Records without a language predate the Spanish/English split and are dropped.
+
+        The file of the run before is read whole, or the reading ends with its error before anything is written (T-496): the
+        courses of earlier runs are what only that file holds. Until 2026-12-09 a file that could not be read gave an empty map,
+        with a line of warning, and the run wrote the file again with the courses of this run alone.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
+        """
+        old_data = read_previous(self.courses_file, what="list of courses", shape=list, each=dict, logger=logger, etl_name=self.name, phase="transform")
+        if old_data is None:  # the file is missing, as before the first run
             return {}
         return {course["url"]: course for course in old_data if course.get("url") and course.get("language") in LANGUAGES}
 

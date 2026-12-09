@@ -193,6 +193,18 @@ What `run()` does (`src/etl/base.py`):
   skipped; a legitimately empty answer (a day with no free game, a feed that
   lists nothing) keeps exit 0. Never catch a request error and return an empty
   list: the orchestrator would print SUCCESS although nothing was written.
+- **Read the file of the run before whole** (T-496, `src/etl/previous_file.py`).
+  A run that merges into the file of the run before, or keeps from it what
+  the source does not give again (a first sighting, a record no longer
+  listed, the rows of a registry that gave none), reads it through
+  `read_previous()`: a file that is there and cannot be read whole raises
+  `ETLError` before anything is asked or written. Never answer an empty
+  value from a handler around that reading — the run writes the file again
+  from what it read alone, and what only the file held is lost, with
+  SUCCESS. A cache, which the source gives again, is not read through it.
+  `Tests/unit/test_previous_file_readers.py` lists the readers under
+  `src/etl` and `src/watchers` that still take a file as empty, each with
+  its reason, and fails on one that is not on the list.
 - **Pydantic**: plain modules emit dicts. Validate with a `src/models/` model
   when the shape is new.
 
@@ -318,6 +330,10 @@ same change as the registration:
       source: the output the real source gives is the one production gets.
 - [ ] For an ETL that keeps state, a run with `--seed-data` on a copy of
       production `data/` keeps what it must keep (stamps, checkpoints).
+- [ ] Its reading of the file of the run before is a row of the table in
+      `Tests/etl/test_unreadable_previous_file.py`, unless the file is a
+      cache (its reason is then on the list of
+      `Tests/unit/test_previous_file_readers.py`).
 - [ ] A forced failure exits non-zero — and so does an open circuit breaker.
 - [ ] The path is in `ETL_SCRIPTS`; a consumer reads the file; `SOURCE_FILES`
       lists it.

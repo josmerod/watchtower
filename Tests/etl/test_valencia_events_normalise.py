@@ -7,6 +7,7 @@ empty (T-193). No network, no file outside ``tmp_path``.
 """
 
 import json
+import logging
 from datetime import datetime, timedelta
 from datetime import date
 from pathlib import Path
@@ -20,6 +21,9 @@ from src.etl.news.valencia_events.normalise import event_id, event_moments, norm
 from src.etl.news.valencia_events.sources import upv
 from src.etl.news.valencia_events.stamps import RETENTION_DAYS, load_stamps, save_stamps, update_stamps
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
+from Tests.etl import etl_log_types_support as s
 
 MADRID = ZoneInfo("Europe/Madrid")
 NOW = datetime(2026, 11, 28, 6, 24, 10, tzinfo=MADRID)
@@ -126,6 +130,13 @@ def test_an_end_before_the_start_is_dropped():
         ("5/6/7 febrero 2027", "2027-02-05", "2027-02-07"),
         ("27 i 28 novembre 2026 - Comiat de la producció", "2026-11-27", "2026-11-28"),
         ("29 noviembre 2026 - Hipersuerte en una de nuestras Ram Sessions", "2026-11-29", ""),
+        ("20 desembre 2026", "2026-12-20", ""),  # December in Valencian (T-498)
+        ("Del 27 de novembre al 20 de desembre de 2026", "2026-11-27", "2026-12-20"),
+        ("20 de desembre de 2026", "2026-12-20", ""),  # the line of La Rambleta, which answered in Valencian on 2026-11-28
+        ("27 i 28 desembre 2026", "2026-12-27", "2026-12-28"),
+        ("Del 21 d'octubre al 16 de desembre de 2026", "2026-10-21", "2026-12-16"),
+        ("Des del 5 de desembre de 2026", "2026-12-05", ""),  # the "Des" of "des del" follows no day
+        ("Sala 3 desde 2026", None, None),  # "desde" shares the first three letters of "desembre" and is no month
         ("de 10 a 12 años", None, None),  # ages, not dates
     ],
 )
@@ -149,6 +160,8 @@ def test_a_day_that_does_not_exist_is_not_a_date():
         ("març", 3),
         ("maig", 5),
         ("setembre", 9),
+        ("desembre", 12),
+        ("des", 12),
         ("January", 1),
         ("APR", 4),
         ("August", 8),
@@ -161,9 +174,9 @@ def test_a_month_is_read_by_its_first_letters_in_three_languages(word, month):
     assert dates.month_number(word) == month
 
 
-@pytest.mark.parametrize("word", ["", None, "123", "10 ", "xyz", " de", "desembre", "desde"])
+@pytest.mark.parametrize("word", ["", None, "123", "10 ", "xyz", " de", "desde"])
 def test_no_month_is_read_from_anything_else(word):
-    # "desembre" is not read either (the Valencian forms read are gener, maig and setembre): "des" would take "desde" too.
+    # "desde" begins like "desembre" and is no month (T-498): until then the month was left out so that this word would not be read.
     assert dates.month_number(word) is None
 
 
@@ -638,16 +651,47 @@ def test_an_entry_nobody_saw_in_this_run_is_kept_however_the_state_wrote_its_las
     assert result == {"kept": kept}
 
 
-def test_the_state_file_round_trips_and_survives_garbage(tmp_path: Path):
+LOGGER = logging.getLogger("test.valencia_events.stamps")  # the logger the ETL hands to the reading: the line goes out under its name
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def test_the_state_file_round_trips_and_leaves_out_an_entry_that_is_no_stamp(tmp_path: Path):
     path = tmp_path / "sub" / "detected_at.json"
-    assert load_stamps(path) == {}  # absent
+    assert load_stamps(path, logger=LOGGER) == {}  # absent: nothing is known yet
     save_stamps(path, {"x": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-21T00:00:00+01:00"}}, NOW)
-    assert load_stamps(path) == {"x": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-21T00:00:00+01:00"}}
+    assert load_stamps(path, logger=LOGGER) == {"x": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-21T00:00:00+01:00"}}
     assert json.loads(path.read_text(encoding="utf-8"))["version"] == 1
-    path.write_text("not json", encoding="utf-8")
-    assert load_stamps(path) == {}
     path.write_text(json.dumps({"events": {"a": "nope", "b": {}, "c": {"first_detected_at": "2026-11-20T00:00:00+01:00"}}}), encoding="utf-8")
-    assert load_stamps(path) == {"c": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-20T00:00:00+01:00"}}
+    assert load_stamps(path, logger=LOGGER) == {"c": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-20T00:00:00+01:00"}}  # the rest of the entries are read as they are
+
+
+def test_a_state_file_that_cannot_be_read_whole_ends_the_reading_with_an_error(tmp_path: Path, caplog):
+    """T-496. The state file is what holds when each event was first detected: the data file is written again on every run. Until 2026-12-09 a file that could not be read meant nothing was known yet, with no line, and the run wrote the state file again: every event took the run's moment as its first detection, and "Nuevos desde tu última visita" showed them all as new. The reading ends with ``ETLError``, one line at ERROR says how, and the file stays as it was."""
+    path = tmp_path / "sub" / "detected_at.json"
+    path.parent.mkdir(parents=True)
+    held = "{not json"
+    path.write_text(held, encoding="utf-8")
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(held)}): the run ends here and leaves the file as it is"
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        with pytest.raises(ETLError) as caught:
+            load_stamps(path, logger=LOGGER)
+
+    assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {}
+    assert s.loud(caplog, LOGGER.name) == [s.Said("ERROR", reason, False)]
+    assert path.read_text(encoding="utf-8") == held
+    for not_a_state_file in ("[]", '{"version": 1, "events": []}'):  # JSON, and no state file: its events are no map
+        path.write_text(not_a_state_file, encoding="utf-8")
+        with pytest.raises(ETLError) as caught:
+            load_stamps(path, logger=LOGGER)
+        assert error_text(caught.value) == "ETLError: The file of the run before could not be read whole (ValueError: the file holds no state file of stamps): the run ends here and leaves the file as it is"
+        assert path.read_text(encoding="utf-8") == not_a_state_file
 
 
 # --- writing ---------------------------------------------------------------------------------------
