@@ -28,6 +28,7 @@ from typing import Any
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 # Import utilities
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_frames, error_text
 from src.utils.course_deduplication import deduplicate_courses
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
@@ -255,30 +256,30 @@ class CourseraScraper:
         return course_data
 
     def save_courses(self, courses: list[dict[str, Any]]) -> None:
-        """Save scraped courses to JSON and CSV files.
+        """Save scraped courses to JSON and CSV files, the catalog of the run before kept and the run's added.
 
         Args:
             courses: List of course dictionaries to save.
+
+        Raises:
+            ETLError: The catalog is there and cannot be read whole. Nothing is written then: until 2026-12-09 a file that was not
+                JSON was replaced by what the run read alone, with a line of warning, and every course of the runs before was
+                lost (T-496).
         """
         if not courses:
             logger.warning("No courses to save")
             return
 
+        # If the file is there, we don't delete it, we update the contents: it is read whole before anything is written (T-496)
+        existing_courses = read_previous(self.courses_file, what="list of courses", shape=list, each=dict, logger=logger)
+        all_courses = courses if existing_courses is None else existing_courses + courses
+        if existing_courses is not None:
+            logger.info(f"Combined {len(courses)} new courses with {len(existing_courses)} existing courses")
+
         try:
             # Ensure we have at least some data before saving
             if len(courses) < 3:
                 logger.warning(f"Found only {len(courses)} courses, which is suspiciously low. Check scraping.")
-
-            # If the file already exists, we don't delete it, we update the contents
-            all_courses = courses
-            if os.path.exists(self.courses_file):
-                try:
-                    with open(self.courses_file, encoding="utf-8") as f:
-                        existing_courses = json.load(f)
-                        all_courses = existing_courses + courses
-                        logger.info(f"Combined {len(courses)} new courses with {len(existing_courses)} existing courses")
-                except json.JSONDecodeError:
-                    logger.warning("Error reading existing courses file. Starting fresh.")
 
             # Deduplicate courses before saving
             deduplicated_courses, removed_count = deduplicate_courses(all_courses, key_field="url", prefer_newer=True)

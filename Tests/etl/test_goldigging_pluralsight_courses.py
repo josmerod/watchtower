@@ -6,6 +6,10 @@ element, and the run goes on from there: the model, the merge with the file of t
 A course of the previous file that the run did not read again is written as it came, zone or not: this file keeps the stamps
 without a zone of those courses until they are read again.
 
+A file of the run before that cannot be read whole ends the run with ``ETLError`` before anything is written (T-496). The
+reading itself is proven once for every ETL that keeps such a file, in ``Tests/etl/test_unreadable_previous_file.py``; here
+the run is read whole, through the base class.
+
 What the reading keeps and what it says per page (T-477): a browser made for these tests answers page by page, and the reading
 is the coroutine the ETL runs. A page that loads leaves nothing in the folder of the run, and what is said per page and per
 course is said at DEBUG; only a page that could not be read keeps its HTML, with one line at WARNING.
@@ -28,6 +32,8 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from src.config.settings import get_settings
 from src.etl.goldigging import goldigging_pluralsight_courses as module
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.models.course import PluralsightCourseModel
 from Tests.conftest import run_coroutine
 from Tests.etl.clocks import madrid_clock, utc_clock
@@ -86,6 +92,38 @@ def test_the_run_writes_the_stamp_of_the_course_with_its_zone_whatever_the_clock
     assert saved[0]["scraped_at"] == "2026-12-06T17:05:00+00:00"  # the same text under both clocks
     assert datetime.fromisoformat(saved[0]["scraped_at"]) == FROZEN
     assert saved[0]["created_at"].endswith("+00:00")  # the model's own stamp: it takes the real clock, and it names its zone
+
+
+CUT = b'[{"title": "Kept from the run bef'  # cut where a run died while writing: not JSON
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as refused:
+        json.loads(text)
+    return str(refused.value)
+
+
+def test_through_the_base_class_a_run_whose_file_of_the_run_before_cannot_be_read_ends_with_error_and_writes_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    """T-496. The run reads one course, and then its load reads the file of the run before, which was cut where a run died. Until 2026-12-09 a line of warning said so and the run saved its one course over the file: every course only the file held was lost, and the run ended well. The load fails, and the run ends with ``ETLError``: the file stays byte for byte, no CSV is written, and the page was read once."""
+    etl = module.PluralsightETL(max_pages=1)
+    etl.max_retries = 0  # one ask of the load: the base class asks again what failed, and what it says then is read in the file of Gumroad
+    reads: list[int] = []
+    etl.extract = lambda: reads.append(1) or [_raw("python-essentials", "Python Essentials")]
+    the_file = etl.output_dir / "pluralsight_courses.json"  # the base class made the folder when the ETL was built
+    the_file.write_bytes(CUT)
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(CUT.decode())}): the run ends here and leaves the file as it is"
+
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    with pytest.raises(ETLError) as caught:
+        etl.run()
+
+    assert error_text(caught.value) == f"ETLError: ETL process 'pluralsight_courses' failed: ETLError: {reason}"
+    assert the_file.read_bytes() == CUT  # the file of the run before, byte for byte: not what the run read alone
+    assert not (etl.output_dir / "pluralsight_courses.csv").exists()
+    assert reads == [1]  # the page was read once: the base class asks the load again, not the reading
+    assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
+    assert _loud(etl, caplog) == [("ERROR", reason), ("ERROR", f"load failed after 1 attempt: ETLError: {reason}")]
 
 
 @pytest.mark.parametrize("kept", [ZONED, ZULU, PLAIN], ids=["with +00:00", "with Z", "without a zone"])

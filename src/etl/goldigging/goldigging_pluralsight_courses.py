@@ -13,7 +13,6 @@ every page with a line that said no selector had been found, while the ten cours
 """
 
 import asyncio
-import json
 import random
 import re
 from datetime import datetime
@@ -24,6 +23,7 @@ from bs4 import BeautifulSoup, Tag
 
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.models.course import PluralsightCourseModel
 from src.utils.datetime_utils import sortable_date, utc_now, utc_stamp
@@ -387,8 +387,24 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
         self.logger.info(f"Transformed {len(transformed)} courses")
         return transformed
 
+    def _load_existing_courses(self) -> list[dict[str, Any]]:
+        """The courses of the file of the run before, whole, or the run ends with its error before anything is written (T-496).
+
+        The file is missing only before the first run that loads: the answer is then an empty list. A file that is there and cannot
+        be read whole raises ``ETLError``. Until 2026-12-09 a line of warning answered an empty list, and ``load()`` went on to
+        write the file with the courses of this run alone: every course of the runs before was lost, and the run ended well.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
+        """
+        return read_previous(self.output_dir / "pluralsight_courses.json", what="list of courses", shape=list, each=dict, logger=self.logger, etl_name=self.name, phase="load") or []
+
     def load(self, data: list[PluralsightCourseModel]) -> None:
-        """Load transformed data to JSON file."""
+        """Load transformed data to JSON file, merged with the courses of the run before.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole. Nothing is written then (T-496).
+        """
         if not data:
             self.logger.warning("No courses to save")
             return
@@ -396,17 +412,10 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
         # Convert to dictionaries for JSON serialization
         courses_data = [course.model_dump() for course in data]
 
-        # Load existing data if available
+        # The file of the run before is read whole before anything is written (T-496)
         output_file = self.output_dir / "pluralsight_courses.json"
-        existing_courses = []
-
-        if output_file.exists():
-            try:
-                with open(output_file, encoding="utf-8") as f:
-                    existing_courses = json.load(f)
-                self.logger.info(f"Loaded {len(existing_courses)} existing courses")
-            except (OSError, json.JSONDecodeError) as e:
-                self.logger.warning(f"Could not load existing courses: {error_text(e)}")
+        existing_courses = self._load_existing_courses()
+        self.logger.info(f"Loaded {len(existing_courses)} existing courses")
 
         # Combine and deduplicate by URL (keep newer scraped_at). The stamps are compared as instants, through the one date reader:
         # as text, 10:00:00Z was more than 10:00:00.25+00:00, and it is a quarter of a second earlier.

@@ -34,6 +34,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from yt_dlp.utils import DownloadError
 
 import src.etl.base as etl_base
+import src.etl.previous_file as previous_file
 from Tests.conftest import run_coroutine
 from Tests.etl import etl_log_types_support as s
 from src.etl.goldigging import abtorrents_etl as abtorrents
@@ -1804,9 +1805,9 @@ def _gumroad_a_product_of_the_run_before_that_cannot_be_read(monkeypatch: pytest
 
 
 def _gumroad_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The file of the run before cannot be read as a whole: the reading ends with ``ETLError`` before anything is written (T-493). Until 2026-12-08 the run started from nothing, with a line of error."""
+    """The file of the run before cannot be read as a whole: the reading ends with ``ETLError`` before anything is written (T-493). Until 2026-12-08 the run started from nothing, with a line of error. The file is read through the helper every such ETL shares since 2026-12-09 (T-496), so its decoder is the one doubled."""
     etl = a_scraper_after_a_run(monkeypatch, where)
-    monkeypatch.setattr(gumroad, "json", _Json(load=fails_with(mistake)))
+    monkeypatch.setattr(previous_file, "json", _Json(loads=fails_with(mistake)))
     with pytest.raises(ETLError) as caught:
         etl._load_existing_data()
     assert caught.value.__cause__ is mistake
@@ -2098,18 +2099,22 @@ def _pluralsight_a_course_that_cannot_be_transformed(monkeypatch: pytest.MonkeyP
 
 
 def _pluralsight_a_file_of_the_run_before_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The file of the run before is there and cannot be read: the run saves its own courses alone, as before."""
+    """The file of the run before cannot be read as a whole: the reading ends with ``ETLError`` before anything is written (T-496). Until 2026-12-09 the run saved its own courses alone, with a line of warning. The file is read through the helper of Gumroad, so its decoder is the one doubled."""
     etl = a_pluralsight_etl_under(monkeypatch, where)
     (etl.output_dir / "pluralsight_courses.json").write_text("[]", encoding="utf-8")
-    monkeypatch.setattr(pluralsight, "json", _Json(load=fails_with(mistake)))
-    etl.load([a_course()])
+    monkeypatch.setattr(previous_file, "json", _Json(loads=fails_with(mistake)))
+    with pytest.raises(ETLError) as caught:
+        etl.load([a_course()])
+    assert caught.value.__cause__ is mistake  # the error of the decoder is under the one the reading ends with
 
 
 def _pluralsight_a_file_of_the_run_before_that_is_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> None:
-    """The file of the run before holds a text that is not JSON: the run saves its own courses alone, as before."""
+    """The file of the run before holds a text that is not JSON: the reading ends with ``ETLError`` before anything is written (T-496). Until 2026-12-09 the run saved its own courses alone, with a line of warning."""
     etl = a_pluralsight_etl_under(monkeypatch, where)
     (etl.output_dir / "pluralsight_courses.json").write_text(document, encoding="utf-8")
-    etl.load([a_course()])
+    with pytest.raises(ETLError):
+        etl.load([a_course()])
+    assert (etl.output_dir / "pluralsight_courses.json").read_text(encoding="utf-8") == document  # the file stays as it was
 
 
 def _pluralsight_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
@@ -2130,13 +2135,13 @@ PLURALSIGHT_QUOTED = [
     Quoted(id="pluralsight-a-page-that-answers-no-selector", stage=_pluralsight_a_page_that_answers_no_selector, level="DEBUG", line="Selector ", said=lambda text, where: [f"Selector {selector} failed: {text}" for selector in THE_SELECTORS]),
     Quoted(id="pluralsight-a-course-whose-fields-cannot-be-read", stage=_pluralsight_a_course_whose_fields_cannot_be_read, level="WARNING", line="Error extracting course from element"),
     Quoted(id="pluralsight-a-course-that-cannot-be-transformed", stage=_pluralsight_a_course_that_cannot_be_transformed, level="WARNING", line="Error transforming course data"),
-    Quoted(id="pluralsight-a-file-of-the-run-before-that-cannot-be-read", stage=_pluralsight_a_file_of_the_run_before_that_cannot_be_read, level="WARNING", line="Could not load existing courses", kind=OSError),
+    Quoted(id="pluralsight-a-file-of-the-run-before-that-cannot-be-read", stage=_pluralsight_a_file_of_the_run_before_that_cannot_be_read, level="ERROR", line=UNREAD_FILE, said=lambda text, where: [f"{UNREAD_FILE} ({text}): the run ends here and leaves the file as it is"]),  # as the line of Gumroad (T-493): the reading is the helper's
     Quoted(id="pluralsight-a-csv-file-that-cannot-be-written", stage=_pluralsight_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save to CSV"),
     Quoted(id="pluralsight-a-json-file-that-cannot-be-written", stage=_pluralsight_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving courses"),
 ]
 
 PLURALSIGHT_DECODER = [
-    pytest.param(Quoted(id="pluralsight-a-file-of-the-run-before-that-is-not-json", stage=_pluralsight_a_file_of_the_run_before_that_is_not_json, level="WARNING", line="Could not load existing courses"), "[not json: the file of a run before, made for this file", id="pluralsight-a-file-of-the-run-before-that-is-not-json"),
+    pytest.param(Quoted(id="pluralsight-a-file-of-the-run-before-that-is-not-json", stage=_pluralsight_a_file_of_the_run_before_that_is_not_json, level="ERROR", line=UNREAD_FILE, said=lambda text, where: [f"{UNREAD_FILE} ({text}): the run ends here and leaves the file as it is"]), "[not json: the file of a run before, made for this file", id="pluralsight-a-file-of-the-run-before-that-is-not-json"),
 ]
 
 # Humble books: one line, in the transform. Its comment kept the message on the ground that the error is a local one, of the
