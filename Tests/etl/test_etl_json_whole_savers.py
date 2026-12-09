@@ -250,11 +250,12 @@ def _itchio(root: Path, monkeypatch) -> whole.Saver:
 
 
 def _audible(root: Path, monkeypatch) -> whole.Saver:
-    """``AudibleReleasesETL.load``: ``audible_releases_latest.json`` under ``audible_releases/output/``. A write that fails is an
-    error line there and the run goes on, and so is a value ``json`` refuses. The folder is the base class that makes it."""
+    """``AudibleReleasesETL.load``: ``audible_releases_latest.json`` under ``audible_releases/output/``. A write that fails ends the
+    run with ``ETLError`` now (T-506); a value ``json`` refuses is an error line there still. The folder is the base class that makes it."""
     etl = whole.etl_without_a_run("src.etl.goldigging.audible_releases_etl", "AudibleReleasesETL", root / "data" / "audible_releases" / "output")
     etl.output_dir.mkdir(parents=True)
-    return whole.saver(etl.load, root / "data" / "audible_releases", raises_on_write=False, raises_on_refused=False)
+    etl.name = "audible_releases"  # the failed write of the JSON names its ETL in the error the run ends with (T-506)
+    return whole.saver(etl.load, root / "data" / "audible_releases", raises_on_refused=False)
 
 
 def _scraper(module_path: str, class_name: str, folder: Path) -> Any:
@@ -309,21 +310,23 @@ def _pluralsight(root: Path, monkeypatch) -> whole.Saver:
 
 def _scavenging(root: Path, monkeypatch) -> whole.Saver:
     """``_write_output``: ``courses_rss_entries.json`` and its CSV under ``data/goldigging_scavenging/output/``; its caller makes
-    the folder. A write that fails is an error line there and the run goes on, and so is a value ``json`` refuses."""
+    the folder. A write that fails raises ``ETLError`` out of the helper and its callers (T-506); a value ``json`` refuses is an
+    error line there still."""
     module = _module("src.etl.goldigging.goldigging_scavenging_etl")
     folder = root / "data" / "goldigging_scavenging" / "output"
     folder.mkdir(parents=True)
-    return whole.saver(lambda records: module._write_output(records, folder / "courses_rss_entries.json", folder / "courses_rss_entries.csv"), folder, raises_on_write=False, raises_on_refused=False)
+    return whole.saver(lambda records: module._write_output(records, folder / "courses_rss_entries.json", folder / "courses_rss_entries.csv"), folder, raises_on_refused=False)
 
 
 def _gumroad(root: Path, monkeypatch) -> whole.Saver:
     """``GumroadScraperETL.load``: ``gumroad_free_products.json`` under ``gumroad_scraper/output/``, as a first run writes it,
-    without the merge with the file. A write that fails is an error line there and the run goes on. The folder is the base class
+    without the merge with the file. A write that fails ends the run with ``ETLError`` now (T-506). The folder is the base class
     that makes it."""
     etl = whole.etl_without_a_run("src.etl.goldigging.gumroad_scraper_etl", "GumroadScraperETL", root / "data" / "gumroad_scraper" / "output")
     etl.output_dir.mkdir(parents=True)
     etl.first_run = True
-    return whole.saver(etl.load, root / "data" / "gumroad_scraper", default="str", good=lambda **extra: [whole.record(**extra)], raises_on_write=False)
+    etl.name = "gumroad_scraper"  # the failed write of the JSON names its ETL in the error the run ends with (T-506)
+    return whole.saver(etl.load, root / "data" / "gumroad_scraper", default="str", good=lambda **extra: [whole.record(**extra)])
 
 
 def _book(**fields) -> SimpleNamespace:
@@ -341,11 +344,12 @@ def _humble(root: Path, monkeypatch) -> whole.Saver:
 
 
 def _viajeros(root: Path, monkeypatch) -> whole.Saver:
-    """``ViajerosPrivatasETL.load``: ``viajeros_piratas_deals.json`` under ``viajeros_piratas/output/``. A write that fails is an
-    error line there and the run goes on. The folder is the base class that makes it."""
+    """``ViajerosPrivatasETL.load``: ``viajeros_piratas_deals.json`` under ``viajeros_piratas/output/``. A write that fails ends
+    the run with ``ETLError`` now (T-506). The folder is the base class that makes it."""
     etl = whole.etl_without_a_run("src.etl.goldigging.viajeros_piratas_etl", "ViajerosPrivatasETL", root / "data" / "viajeros_piratas" / "output")
     etl.output_dir.mkdir(parents=True)
-    return whole.saver(etl.load, root / "data" / "viajeros_piratas", default="str", good=lambda **extra: [whole.record(**extra)], raises_on_write=False)
+    etl.name = "viajeros_piratas"  # the failed write of the JSON names its ETL in the error the run ends with (T-506)
+    return whole.saver(etl.load, root / "data" / "viajeros_piratas", default="str", good=lambda **extra: [whole.record(**extra)])
 
 
 # --- github ---

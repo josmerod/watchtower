@@ -582,8 +582,9 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         """Load the transformed products into JSON and CSV files, merging with existing data.
 
         Raises:
-            ETLError: The file of the run before could not be read whole. Nothing is written then: the file is rewritten only when
-                the one before was read whole (T-493).
+            ETLError: The file of the run before could not be read whole, or one of its records is not a product the model takes
+                (T-493), or the JSON file of this run cannot be written (T-506). Nothing is saved then, and the file of the run
+                before stays as it is.
         """
         if not data:
             self.logger.warning("No products to load")
@@ -604,8 +605,13 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
         try:
             write_json_whole(json_file, products_data, default=str)
             self.logger.info(f"Saved {len(products_data)} products to {json_file}")
-        except (OSError, TypeError, ValueError) as e:
+        except (TypeError, ValueError) as e:
             self.logger.error(f"Error saving JSON file: {error_text(e)}")
+        except OSError as e:
+            # A write that cannot be finished fails the run (T-506), as a failed read of the file before does (T-493): the base
+            # class ends the run, and the file of the run before stays as it is.
+            self.logger.error(f"Error saving JSON file: {error_text(e)}")
+            raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept", etl_name=self.name, phase="load") from e
 
         # Save as CSV
         csv_file = self.output_dir / "gumroad_free_products.csv"
