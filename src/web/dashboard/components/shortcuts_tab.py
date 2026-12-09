@@ -26,6 +26,7 @@ from src.web.dashboard.utils import get_config_path, get_data_path, only_inserte
 logger = get_logger(__name__)
 
 CUSTOM_SHORTCUTS_PATH = Path(get_data_path("shortcuts", "custom_shortcuts.json"))
+NOTHING_CHANGED = "nothing was changed, and the file is left as it is"
 
 
 def _normalize_shortcuts_dict(raw: Any) -> dict[str, Any]:
@@ -81,8 +82,34 @@ def _load_custom_raw() -> dict[str, list[dict[str, Any]]]:
         return {}
 
 
+def _custom_file_is_sound() -> bool:
+    """Whether the file of the custom shortcuts can be read whole, right before it is written.
+
+    The custom shortcuts are the user's own work, and nowhere else. A file that is there and cannot be read whole (cut
+    where a process died, not JSON, not text) or that holds no object is never written over: the save answers False
+    and says it in one line, and what the file holds is left as it is, to be mended by hand. A missing file is the
+    first shortcut. The page keeps reading the lenient way (``_load_custom_raw``), as before.
+
+    Returns:
+        True when the file is missing, or reads whole as an object.
+    """
+    if not CUSTOM_SHORTCUTS_PATH.exists():
+        return True
+    try:
+        held = json.loads(CUSTOM_SHORTCUTS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:  # not text, or cannot be opened
+        logger.error(f"The custom shortcuts file is there and cannot be read whole ({error_text(e)}): {NOTHING_CHANGED}")
+        return False
+    if not isinstance(held, dict):
+        logger.error(f"The custom shortcuts file is there and holds no object: {NOTHING_CHANGED}")
+        return False
+    return True
+
+
 def _persist_custom(data: dict[str, list[dict[str, Any]]]) -> bool:
-    """Write custom_shortcuts.json and drop the repository cache."""
+    """Write custom_shortcuts.json and drop the repository cache; False when nothing was written."""
+    if not _custom_file_is_sound():
+        return False
     try:
         CUSTOM_SHORTCUTS_PATH.parent.mkdir(parents=True, exist_ok=True)
         CUSTOM_SHORTCUTS_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
