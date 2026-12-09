@@ -3,12 +3,19 @@
 Uses Playwright with stealth settings to bypass Cloudflare protection on
 classcentral.com. Follows the same approach as the Coursera scraper, targeting
 the LinkedIn Learning provider page.
+
+What the reading keeps (T-499): nothing while its pages load. A page that could not be read, by an error of its reading or by
+giving no course as the first page of the listing, keeps its HTML as evidence under
+``data/linkedin_learning/output/debug_page_failed_playwright.html``, which the next page that fails overwrites, and one line
+at WARNING names the file by its path from the root of the project. A page that fails ends the reading with its error: the
+base class fails the run and nothing is written.
 """
 
 import asyncio
 import json
 import random
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from bs4 import BeautifulSoup
@@ -26,13 +33,16 @@ MAX_PAGES_SUBSEQUENT = 5
 STEALTH_JS = "() => { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); }"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
+# Where the HTML of a page that could not be read is kept, as evidence (T-499): its path from the root of the project, as the base
+# class lays the folders of an ETL out (data/<name>/output/)
+KEPT_PAGE = Path("data") / "linkedin_learning" / "output" / "debug_page_failed_playwright.html"
+
 
 class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
     """Scrape LinkedIn Learning courses from Class Central.
 
     Uses Playwright to navigate the provider page with pagination,
-    extracting course metadata via BeautifulSoup. Falls back to
-    cloudscraper if Cloudflare challenge is detected.
+    extracting course metadata via BeautifulSoup.
     """
 
     def __init__(self, max_pages: int | None = None, **kwargs: Any) -> None:
@@ -68,7 +78,10 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
     # ------------------------------------------------------------------
 
     def extract(self) -> list[dict[str, Any]]:
-        """Run the async Playwright scraper and return raw course dicts."""
+        """Run the async Playwright scraper and return raw course dicts.
+
+        A page that fails ends the reading with its error: the base class fails the run and ``load`` is never reached (T-499).
+        """
         return asyncio.run(self._extract_async())
 
     def transform(self, data: list[dict[str, Any]]) -> list[LinkedInLearningCourseModel]:
@@ -155,7 +168,14 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
     # ------------------------------------------------------------------
 
     async def _extract_async(self) -> list[dict[str, Any]]:
-        """Launch Playwright and scrape all pages."""
+        """Launch Playwright and read the pages of the listing in order, until one gives no course.
+
+        A page that fails ends the reading with its error (T-499). Until 2026-12-09 the error of a page was said here and the loop
+        stopped with what the pages before it gave, and a first visit that had failed was said and left behind: the run ended well
+        with the courses read until then, and the pages behind it were not read until the next run. The error comes out of
+        ``extract()`` now: the base class fails the run and ``load`` is never reached, so the file of the run before stays as it is.
+        The browser is closed on the way out.
+        """
         try:
             from playwright.async_api import async_playwright
         except ImportError:
@@ -164,12 +184,12 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
 
         all_courses: list[dict[str, Any]] = []
 
-        try:
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(
-                    headless=True,
-                    args=["--disable-blink-features=AutomationControlled"],
-                )
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            try:
                 context = await browser.new_context(
                     viewport={"width": 1920, "height": 1080},
                     user_agent=USER_AGENT,
@@ -177,7 +197,7 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
                 await context.add_init_script(STEALTH_JS)
                 page = await context.new_page()
 
-                # Visit main site first to establish cookies
+                # Visit main site first to establish cookies. A first visit that fails ends the reading too.
                 self.logger.info("Visiting classcentral.com to establish cookies")
                 await page.goto("https://www.classcentral.com/", timeout=60000)
                 await page.wait_for_timeout(3000)
@@ -187,37 +207,44 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
                 for page_num in range(1, self.max_pages + 1):
                     url = f"{self.base_url}?sort=created-down&page={page_num}"
                     self.logger.info("Fetching page %d: %s", page_num, url)
-
                     try:
                         await page.goto(url, timeout=60000)
                         await page.wait_for_timeout(random.randint(4000, 7000))
-
-                        # Debug save on first page
-                        if page_num == 1:
-                            debug_file = self.output_dir / "debug_page_1.html"
-                            debug_file.write_text(await page.content(), encoding="utf-8")
-                            self.logger.info("Saved debug HTML to %s", debug_file)
-
                         content = await page.content()
                         page_courses = self._parse_provider_page(content, page_num)
-                        all_courses.extend(page_courses)
+                    except Exception:
+                        # The page could not be read, and gives no course: its HTML is the evidence of what the site answered (T-477)
+                        await self._keep_the_page(page, page_num)
+                        raise
+                    all_courses.extend(page_courses)
 
-                        # Stop early if no courses found (end of data)
-                        if not page_courses:
-                            self.logger.info("No courses found on page %d — stopping pagination", page_num)
-                            break
-
-                    except Exception as e:
-                        self.logger.error("Error on page %d: %s", page_num, error_text(e))  # the class of the error: a browser error names the address it could not open (T-410)
+                    # Stop early if no courses found (end of data). On the first page of the listing that is no end of anything: the
+                    # catalog always has courses, so the page could not be read, and what it answered is kept as evidence (T-449).
+                    if not page_courses:
+                        self.logger.info("No courses found on page %d — stopping pagination", page_num)
+                        if page_num == 1:
+                            await self._keep_the_page(page, page_num)
                         break
-
+            finally:
                 await browser.close()
-
-        except Exception as e:
-            self.logger.error("Error in async extraction: %s", error_text(e))  # as above: the class of the error, never the address (T-410)
 
         self.logger.info("Extracted %d courses total", len(all_courses))
         return all_courses
+
+    async def _keep_the_page(self, page: Any, page_num: int) -> None:
+        """Keep the HTML of a page that could not be read, as evidence (T-499).
+
+        Until T-499 the first page was written on every run, as ``debug_page_1.html``, with a line at INFO, and nothing read it. The file is
+        written now only for a page that could not be read, and the next page that fails overwrites it. One line at WARNING names the
+        page and the file by its path from the root of the project, never an address. When the HTML cannot be read or written, one line
+        says so instead: the evidence never decides how the run ends.
+        """
+        try:
+            (self.output_dir / KEPT_PAGE.name).write_text(await page.content(), encoding="utf-8")
+        except Exception as e:  # broad by design: no run is worth the evidence, and the error of the browser names the address that was asked for (T-410)
+            self.logger.warning(f"The HTML of page {page_num} could not be kept as evidence: {error_text(e)}")
+            return
+        self.logger.warning(f"Page {page_num} could not be read: its HTML is kept as evidence in {KEPT_PAGE.as_posix()}")
 
     def _parse_provider_page(self, content: str, page_num: int) -> list[dict[str, Any]]:
         """Parse a Class Central provider page HTML into course dicts."""
