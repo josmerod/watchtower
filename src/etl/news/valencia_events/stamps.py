@@ -11,14 +11,22 @@ as new again, and prunes entries nobody has seen for :data:`RETENTION_DAYS`.
 Both are written with the offset of Madrid and read back with
 ``parse_stamp()``: a stamp that lost its zone is UTC, as everywhere in the
 project, and the entry is not dropped for that (T-485).
+
+The file is read whole, or the reading ends with its error (T-496): it is the
+only place that holds when each event was first detected. Until 2026-12-09 an
+unreadable or malformed file meant nothing was known yet, with no line, and the
+run wrote the state file again: every event took the run's moment as its first
+detection.
 """
 
 import json
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from src.etl.news.valencia_events.dates import iso, parse_stamp
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.etl.previous_file import read_previous, unreadable
 
 STAMPS_FILE = "detected_at.json"
 STAMPS_VERSION = 1
@@ -27,15 +35,29 @@ RETENTION_DAYS = 400
 Stamps = dict[str, dict[str, str]]
 
 
-def load_stamps(path: Path) -> Stamps:
-    """Read the state file; an absent, unreadable or malformed file means nothing is known yet."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+def load_stamps(path: Path, *, logger: logging.Logger, etl_name: str | None = None, phase: str | None = None) -> Stamps:
+    """Read the state file, whole; an absent file means nothing is known yet.
+
+    An entry of the map that is no stamp (not a map, or without ``first_detected_at``) is left out, and the rest is read.
+
+    Args:
+        path: The state file.
+        logger: The logger of the ETL: the line of a file that cannot be read goes out under its name.
+        etl_name: The name the base class gives its ETL, for the context of the error.
+        phase: The stage that reads the file.
+
+    Returns:
+        The stamps by event id.
+
+    Raises:
+        ETLError: The file is there and cannot be read whole: not JSON, or no state file (its ``events`` is no map).
+    """
+    data = read_previous(path, what="state file of stamps", shape=dict, logger=logger, etl_name=etl_name, phase=phase)
+    if data is None:  # the file is missing: nothing is known yet
         return {}
-    events = data.get("events") if isinstance(data, dict) else None
+    events = data.get("events")
     if not isinstance(events, dict):
-        return {}
+        raise unreadable(ValueError("the file holds no state file of stamps"), logger, etl_name, phase)
     clean: Stamps = {}
     for event_id, entry in events.items():
         if not isinstance(entry, dict) or not entry.get("first_detected_at"):

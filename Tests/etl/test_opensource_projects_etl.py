@@ -939,12 +939,23 @@ class TestTransformAndLoad:
         assert records[2] == {"title": "Broken", "url": None}
         assert "not records" in caplog.text
 
-    def test_a_missing_or_damaged_file_starts_over(self, etl):
-        (etl.output_dir / "latest.json").write_text("{not json", encoding="utf-8")
+    def test_a_damaged_file_ends_the_reading_with_an_error_and_a_missing_one_starts_over(self, etl, caplog):
+        """T-496. Until 2026-12-09 a damaged file started over, with a line of warning, and the run wrote latest.json again from what it read: every repository of the runs before that the feed did not list again was lost, and the run ended well."""
+        latest_file = etl.output_dir / "latest.json"
+        latest_file.write_text("{not json", encoding="utf-8")
+        with pytest.raises(json.JSONDecodeError) as refused:
+            json.loads("{not json")
+        reason = f"The file of the run before could not be read whole (JSONDecodeError: {refused.value}): the run ends here and leaves the file as it is"
 
-        assert etl._read_latest() == ({}, [])
-        (etl.output_dir / "latest.json").unlink()
-        assert etl._read_latest() == ({}, [])
+        with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+            with pytest.raises(ETLError) as caught:
+                etl._read_latest()
+
+        assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {"etl_name": etl.name, "phase": "extract"}
+        assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", reason, False)]
+        assert latest_file.read_text(encoding="utf-8") == "{not json"
+        latest_file.unlink()
+        assert etl._read_latest() == ({}, [])  # no file: the first run
 
     def test_a_date_is_stored_with_its_zone_and_sorts_with_the_older_ones(self, etl):
         """The records before T-204 carry the site's clock without a zone, a new one carries UTC: both order by the instant."""

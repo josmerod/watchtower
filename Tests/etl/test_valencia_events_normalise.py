@@ -7,6 +7,7 @@ empty (T-193). No network, no file outside ``tmp_path``.
 """
 
 import json
+import logging
 from datetime import datetime, timedelta
 from datetime import date
 from pathlib import Path
@@ -20,6 +21,9 @@ from src.etl.news.valencia_events.normalise import event_id, event_moments, norm
 from src.etl.news.valencia_events.sources import upv
 from src.etl.news.valencia_events.stamps import RETENTION_DAYS, load_stamps, save_stamps, update_stamps
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
+from Tests.etl import etl_log_types_support as s
 
 MADRID = ZoneInfo("Europe/Madrid")
 NOW = datetime(2026, 11, 28, 6, 24, 10, tzinfo=MADRID)
@@ -647,16 +651,47 @@ def test_an_entry_nobody_saw_in_this_run_is_kept_however_the_state_wrote_its_las
     assert result == {"kept": kept}
 
 
-def test_the_state_file_round_trips_and_survives_garbage(tmp_path: Path):
+LOGGER = logging.getLogger("test.valencia_events.stamps")  # the logger the ETL hands to the reading: the line goes out under its name
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def test_the_state_file_round_trips_and_leaves_out_an_entry_that_is_no_stamp(tmp_path: Path):
     path = tmp_path / "sub" / "detected_at.json"
-    assert load_stamps(path) == {}  # absent
+    assert load_stamps(path, logger=LOGGER) == {}  # absent: nothing is known yet
     save_stamps(path, {"x": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-21T00:00:00+01:00"}}, NOW)
-    assert load_stamps(path) == {"x": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-21T00:00:00+01:00"}}
+    assert load_stamps(path, logger=LOGGER) == {"x": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-21T00:00:00+01:00"}}
     assert json.loads(path.read_text(encoding="utf-8"))["version"] == 1
-    path.write_text("not json", encoding="utf-8")
-    assert load_stamps(path) == {}
     path.write_text(json.dumps({"events": {"a": "nope", "b": {}, "c": {"first_detected_at": "2026-11-20T00:00:00+01:00"}}}), encoding="utf-8")
-    assert load_stamps(path) == {"c": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-20T00:00:00+01:00"}}
+    assert load_stamps(path, logger=LOGGER) == {"c": {"first_detected_at": "2026-11-20T00:00:00+01:00", "last_seen_at": "2026-11-20T00:00:00+01:00"}}  # the rest of the entries are read as they are
+
+
+def test_a_state_file_that_cannot_be_read_whole_ends_the_reading_with_an_error(tmp_path: Path, caplog):
+    """T-496. The state file is what holds when each event was first detected: the data file is written again on every run. Until 2026-12-09 a file that could not be read meant nothing was known yet, with no line, and the run wrote the state file again: every event took the run's moment as its first detection, and "Nuevos desde tu última visita" showed them all as new. The reading ends with ``ETLError``, one line at ERROR says how, and the file stays as it was."""
+    path = tmp_path / "sub" / "detected_at.json"
+    path.parent.mkdir(parents=True)
+    held = "{not json"
+    path.write_text(held, encoding="utf-8")
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(held)}): the run ends here and leaves the file as it is"
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+        with pytest.raises(ETLError) as caught:
+            load_stamps(path, logger=LOGGER)
+
+    assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {}
+    assert s.loud(caplog, LOGGER.name) == [s.Said("ERROR", reason, False)]
+    assert path.read_text(encoding="utf-8") == held
+    for not_a_state_file in ("[]", '{"version": 1, "events": []}'):  # JSON, and no state file: its events are no map
+        path.write_text(not_a_state_file, encoding="utf-8")
+        with pytest.raises(ETLError) as caught:
+            load_stamps(path, logger=LOGGER)
+        assert error_text(caught.value) == "ETLError: The file of the run before could not be read whole (ValueError: the file holds no state file of stamps): the run ends here and leaves the file as it is"
+        assert path.read_text(encoding="utf-8") == not_a_state_file
 
 
 # --- writing ---------------------------------------------------------------------------------------

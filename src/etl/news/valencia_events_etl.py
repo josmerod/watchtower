@@ -52,6 +52,7 @@ from src.etl.news.valencia_events.pages import PAGE_CACHE_FILE, PAGES_PER_RUN, P
 from src.etl.news.valencia_events.sources import SOURCE_BY_KEY, SOURCES, Source, eventbrite, meetup, visitvalencia
 from src.etl.news.valencia_events.stamps import STAMPS_FILE, Stamps, load_stamps, save_stamps, update_stamps
 from src.etl.news.valencia_events.storage import write_text_atomic
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.models.base import TimestampedModel
 
@@ -505,12 +506,16 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         return processed + kept
 
     def _previous_events(self) -> list[dict[str, Any]]:
-        """The events of the file as it is stored, [] when it cannot be read."""
-        try:
-            stored = json.loads((self.output_dir / EVENTS_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
-        return [event for event in stored if isinstance(event, dict)] if isinstance(stored, list) else []
+        """The events of the file of the run before, as it is stored; none when there is no file.
+
+        A source that gave nothing this run has its stored events carried over from that file, the only place that holds them
+        until the source answers again: a file that is there and cannot be read whole ends the reading with its error before
+        anything is written (T-496). Until 2026-12-09 it answered nothing, with no line, and the next load dropped those events.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
+        """
+        return read_previous(self.output_dir / EVENTS_FILE, what="list of events", shape=list, each=dict, logger=self.logger, etl_name=self.name, phase="transform") or []
 
     def _merge_events(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """One record per event and per session: same title, same start day and same clock.
@@ -579,7 +584,7 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
             return []
 
         now = madrid_now()
-        stamps = load_stamps(self.output_dir / STAMPS_FILE)
+        stamps = load_stamps(self.output_dir / STAMPS_FILE, logger=self.logger, etl_name=self.name, phase="transform")  # read whole before anything is written (T-496)
 
         # Process events
         processed_events = self.process_valencia_events(data)

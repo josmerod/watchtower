@@ -35,6 +35,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("Tests/etl/test_openalex_etl.py", "openalex-key-test"): "built for an ETL the test builds by hand; caplog is asked about it by the same name",
     ("Tests/etl/test_valencia_events_composer.py", "valencia_events.test.wrapper"): "the logger of a double of an ETL whose run fails: the line of the wrapper is what the test reads",
     ("Tests/etl/test_valencia_events_geocode.py", "test"): "built for each ``Geocoder`` the test constructs",
+    ("Tests/etl/test_valencia_events_normalise.py", "test.valencia_events.stamps"): "built for the reader of the state file of the stamps, which writes through the logger it is given",
     (
         "Tests/etl/test_valencia_events_pages.py",
         "valencia_events.test.pages",

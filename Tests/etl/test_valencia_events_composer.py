@@ -33,6 +33,7 @@ from src.etl.news.valencia_events.storage import write_text_atomic
 from src.etl.news.valencia_events.zones import ZONE_CENTROIDS
 import src.etl.news.valencia_events_etl as composer
 from src.etl.news.valencia_events_etl import CARRY_OVER_DAYS, EVENTS_FILE, SOURCE_STATUS_FILE, ValenciaEventsETL
+from src.exceptions.base import error_text
 
 MADRID = ZoneInfo("Europe/Madrid")
 T1 = datetime(2026, 11, 28, 6, 0, tzinfo=MADRID)  # a Saturday
@@ -573,6 +574,43 @@ def test_an_event_that_comes_back_keeps_its_first_detection(monkeypatch):
     assert (stored["Vuelve"]["first_detected_at"], stored["Vuelve"]["last_seen_at"]) == (T1_ISO, T2_ISO)
 
 
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as refused:
+        json.loads(text)
+    return str(refused.value)
+
+
+def test_a_run_over_a_state_file_that_cannot_be_read_ends_with_error_and_writes_nothing(monkeypatch, caplog):
+    """T-496. The state file is the only place that holds when each event was first detected: a run that went on stamped every event with the moment of the run. Until 2026-12-09 a file that could not be read meant nothing was known yet, with no line, and the run wrote the file again."""
+    etl = _etl()
+    _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]))
+    etl.load(etl.transform(etl.extract()))  # a good run: the events, the state file, the status of the sources
+    watched = (EVENTS_FILE, SOURCE_STATUS_FILE, PAGE_CACHE_FILE, GEOCODE_CACHE_FILE)
+
+    def as_stored() -> dict:
+        return {name: ((etl.output_dir / name).read_bytes() if (etl.output_dir / name).exists() else None) for name in watched}
+
+    kept = as_stored()
+    stamps_file = etl.output_dir / STAMPS_FILE
+    whole = stamps_file.read_bytes().replace(b"\r\n", b"\n")  # one byte per line end, whatever this platform wrote
+    cut = whole[: whole.index(b'"events"')]  # cut where a run died while writing: not JSON
+    monkeypatch.setattr(composer, "madrid_now", lambda: T2)  # a run that went on would stamp every event with T2
+
+    for held, says in ((cut, f"JSONDecodeError: {_what_the_decoder_says(cut.decode('utf-8'))}"), (b"[]", "ValueError: the file holds no state file of stamps")):
+        stamps_file.write_bytes(held)
+        later = _etl()
+        caplog.set_level(logging.ERROR, logger=later.logger.name)
+        caplog.clear()
+        with pytest.raises(ETLError) as caught:
+            later.transform(later.extract())
+        reason = f"The file of the run before could not be read whole ({says}): the run ends here and leaves the file as it is"
+        assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {"etl_name": "valencia_events", "phase": "transform"}
+        assert [(record.getMessage(), record.exc_info) for record in caplog.records if record.name == later.logger.name and record.levelno == logging.ERROR] == [(reason, None)]
+        assert stamps_file.read_bytes() == held  # left as it was, damaged
+        assert as_stored() == kept
+
+
 def test_nothing_to_load_keeps_the_last_good_file(monkeypatch):
     etl = _etl()
     _use(monkeypatch, _source("ok", [_raw("Concierto", "2026-12-10", "ok")]))
@@ -892,15 +930,17 @@ def test_a_stored_event_that_this_run_lists_again_is_not_repeated(monkeypatch):
     assert stored["Futura"]["last_seen_at"] == T1_ISO
 
 
-def test_the_stored_events_of_a_file_that_cannot_be_read_are_simply_none(monkeypatch, tmp_path: Path):
+def test_the_stored_events_of_a_file_that_cannot_be_read_end_the_reading_with_an_error(monkeypatch, tmp_path: Path):
+    """T-496. Until 2026-12-09 the stored events of a file that could not be read were simply none, with no line: the events of a source that gave nothing were dropped from the file at the next load, and the run ended well. The reading ends with ``ETLError`` before anything is written, and the file stays as it was. Each way a file cannot be read whole is proven once for every ETL in ``Tests/etl/test_unreadable_previous_file.py``."""
     etl = _etl()
     assert etl._previous_events() == []  # no file yet
-    write_text_atomic(etl.output_dir / EVENTS_FILE, "{not json")
-    assert etl._previous_events() == []
-    write_text_atomic(etl.output_dir / EVENTS_FILE, json.dumps({"not": "a list"}))
-    assert etl._previous_events() == []
-    write_text_atomic(etl.output_dir / EVENTS_FILE, json.dumps([{"title": "una"}, "basura", 3]))
-    assert etl._previous_events() == [{"title": "una"}]
+    for held in ("{not json", json.dumps({"not": "a list"}), json.dumps([{"title": "una"}, "basura", 3])):
+        write_text_atomic(etl.output_dir / EVENTS_FILE, held)
+        with pytest.raises(ETLError) as caught:
+            etl._previous_events()
+        said = error_text(caught.value)
+        assert said.startswith("ETLError: The file of the run before could not be read whole (") and said.endswith(": the run ends here and leaves the file as it is")
+        assert (etl.output_dir / EVENTS_FILE).read_text(encoding="utf-8") == held
 
 
 # --- The lines of the module name the type of an error, never its message (T-397) ---

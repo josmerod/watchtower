@@ -146,6 +146,36 @@ def ms_applied_skills(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     return Reader("ms-applied-skills", etl._load_previous_state, etl.output_file, module.logger.name, "list of credentials", "list", "dict", {"etl_name": "ms_applied_skills_etl"}, {})
 
 
+# --- cinema, the events of València, opensource ---#
+
+
+def cinema(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    module = importlib.import_module("src.etl.cinema.cinema_sessions_etl")
+    etl = module.CinemaSessionsETL()
+    return Reader("cinema", etl._previous_sessions, etl.output_file, etl.logger.name, "list of sessions", "list", "dict", {"etl_name": "cinema", "phase": "transform"}, {})
+
+
+def valencia_events(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    module = importlib.import_module("src.etl.news.valencia_events_etl")
+    etl = module.ValenciaEventsETL()
+    return Reader("valencia-events", etl._previous_events, etl.output_dir / module.EVENTS_FILE, etl.logger.name, "list of events", "list", "dict", {"etl_name": "valencia_events", "phase": "transform"}, [])
+
+
+def valencia_stamps(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The reading of the ETL's stamps, through the helper of its package: the ETL hands it its own logger."""
+    module = importlib.import_module("src.etl.news.valencia_events_etl")
+    stamps = importlib.import_module("src.etl.news.valencia_events.stamps")
+    etl = module.ValenciaEventsETL()
+    read = lambda: stamps.load_stamps(etl.output_dir / stamps.STAMPS_FILE, logger=etl.logger, etl_name=etl.name, phase="transform")
+    return Reader("valencia-stamps", read, etl.output_dir / stamps.STAMPS_FILE, etl.logger.name, "state file of stamps", "dict", None, {"etl_name": "valencia_events", "phase": "transform"}, {})  # the values at the top are of three kinds: no class for them
+
+
+def opensource_projects(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    module = importlib.import_module("src.etl.opensource.opensource_projects_etl")
+    etl = module.OpenSourceProjectsETL(max_retries=0)
+    return Reader("opensource-projects", etl._read_latest, etl.output_dir / "latest.json", etl.logger.name, "list of records", "list", None, {"etl_name": "open_source_intelligence", "phase": "extract"}, ({}, []))  # the file holds entries that are no record by design (T-164): no class for them
+
+
 BUILDERS: dict[str, Callable[..., Reader]] = {
     "pluralsight": pluralsight,
     "gumroad": gumroad,
@@ -154,6 +184,10 @@ BUILDERS: dict[str, Callable[..., Reader]] = {
     "aws-skill-builder": aws_skill_builder,
     "gcp-skills-boost": gcp_skills_boost,
     "ms-applied-skills": ms_applied_skills,
+    "cinema": cinema,
+    "valencia-events": valencia_events,
+    "valencia-stamps": valencia_stamps,
+    "opensource-projects": opensource_projects,
 }
 
 
