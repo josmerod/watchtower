@@ -15,7 +15,9 @@ classes. A row whose reader is gone fails too.
 
 What the walk cannot see: a read made inside a helper the ``try`` calls, and a reader written without a ``try``. Those
 are read by hand at each wave. The readers elsewhere under ``src/`` (the dashboard, the services, the utils) are not
-walked: none of them writes over the file it reads.
+walked: they were counted once, and what they hold is left for the user's review. Two of them write in place over the
+file they read, the saved items and the custom shortcuts, which are the user's own work; both read the file whole
+right before they write it, and change nothing when they cannot.
 
 The module of T-384 is skipped by name and never opened.
 """

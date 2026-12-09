@@ -92,9 +92,10 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-06, after PR #139; re-check before quoting them.
+Counts were measured on 2026-12-06, after PR #139 (the modules of the
+ETL, again on 2026-12-09, with T-496); re-check before quoting them.
 
-- **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 206
+- **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 207
   modules, every `.py` file under it, `__init__.py` included). Of the
   modules, 123 are the ETL scripts of the cycle; helpers that are not
   scripts, such as `news/_feed.py` and `run_summary.py`, count as modules.
