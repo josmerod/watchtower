@@ -7,6 +7,7 @@ read the same file. Records carry a ``tab`` field with the originating tab so
 the unified saved list stays coherent across sources.
 """
 
+import contextlib
 import hashlib
 import json
 import threading
@@ -23,6 +24,7 @@ from src.constants.months import MONTHS_ES
 from src.exceptions.base import error_frames, error_text
 from src.exceptions.etl import ETLError
 from src.utils.datetime_utils import utc_now, utc_stamp
+from src.utils.file_system import replace_file
 from src.utils.logging import get_logger
 from src.web.dashboard.utils import get_data_path
 
@@ -124,6 +126,11 @@ def _records_to_write() -> list[dict[str, Any]]:
 def toggle_saved(item: dict[str, Any]) -> bool:
     """Star or unstar an item; returns the new saved state.
 
+    The new list goes to a temporary sibling first and ``replace_file`` then moves it over the real file (T-504):
+    ``os.replace`` is atomic, so a process dying mid-write cannot tear the file and make the next toggle refuse
+    what this one broke. A failed write or move leaves the previous bytes whole, sweeps the temporary file away,
+    and answers False.
+
     Args:
         item: Dict with at least ``url`` or ``title``; ``source`` and ``tab``
             optional (``tab`` records the originating dashboard tab).
@@ -150,8 +157,16 @@ def toggle_saved(item: dict[str, Any]) -> bool:
         else:
             saved = remaining
             new_state = False
-        SAVED_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SAVED_FILE.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary = SAVED_FILE.with_name(f"{SAVED_FILE.name}.tmp")
+        try:
+            SAVED_FILE.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+            replace_file(temporary, SAVED_FILE)
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+            logger.error(f"Could not write the saved items file: {error_text(e)}")
+            return False
         _saved_writes += 1
     return new_state
 
