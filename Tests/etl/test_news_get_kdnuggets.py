@@ -413,7 +413,9 @@ def test_the_line_of_an_article_that_cannot_be_processed_names_the_type_of_the_e
 # faked.
 #
 # What the browser is answered ends the reading as the answer of the plain client does: the feed, or a cause for the one line of error that
-# closes every failed run ("Error fetching <host> after 1 attempt: <cause>"). For one cause the browser is never asked twice.
+# closes every failed run ("Error fetching <host> after 1 attempt: <cause>"). For one cause the browser is never asked twice. When the budget
+# of the wait runs out with the check still on the page, the page itself is kept as evidence under a fixed name, as Pluralsight keeps a page
+# it could not read (T-477); one line of warning names the file and the milliseconds the wait really took.
 
 CHECK_PAGE = (
     b'<!doctype html><html><head><title>Checking your browser...</title></head><body>Checking your browser... Javascript required'
@@ -421,7 +423,7 @@ CHECK_PAGE = (
 )
 CHECK_ANSWER = _Answer(CHECK_PAGE, 403, {"Content-Type": "text/html"})  # what the plain client is answered
 SAYS_THE_CHECK = f"{HOST} answers with its check of the browser: reading the feed through the browser"
-NOT_ANSWERED = f"{HOST}: the check of the browser was not answered in 30 s"
+KEPT_PAGE = "data/kdnuggets/kdnuggets_check_timeout.html"  # the fixed name the page of a check the budget did not answer is kept under (T-477)
 NOT_PASSED = "the browser did not pass the check of the server"
 NOT_LAUNCHED = "the browser of the image could not be launched"
 NOT_READ = "the browser could not read the feed"
@@ -442,11 +444,20 @@ THE_CHECK = _Navigation(403, CHECK_PAGE, "text/html")  # what the browser is ans
 
 class _FakePage:
     """A page of the browser: every navigation is answered with the next of ``answers`` (the last one repeats), and the check of the
-    browser is answered once the reading waited, unless ``answered`` is False. ``navigation_error`` fails every navigation."""
+    browser is answered once the reading waited, unless ``answered`` is False; ``clears_after_ms`` answers it only when the budget of
+    the wait reaches that far. ``navigation_error`` fails every navigation; ``content_error`` fails the reading of the page."""
 
-    def __init__(self, *answers: _Navigation, answered: bool = True, navigation_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        *answers: _Navigation,
+        answered: bool = True,
+        clears_after_ms: int | None = None,
+        navigation_error: Exception | None = None,
+        content_error: Exception | None = None,
+    ) -> None:
         self.answers = list(answers) or [_Navigation()]
-        self.answered, self.navigation_error = answered, navigation_error
+        self.answered, self.clears_after_ms = answered, clears_after_ms
+        self.navigation_error, self.content_error = navigation_error, content_error
         self.opened: list[tuple[str, int | None]] = []
         self.waits: list[tuple[str, int | None]] = []
 
@@ -458,8 +469,17 @@ class _FakePage:
 
     def wait_for_function(self, script: str, timeout: int | None = None) -> None:
         self.waits.append((script, timeout))
+        if self.clears_after_ms is not None:
+            if timeout is None or timeout < self.clears_after_ms:
+                raise PlaywrightTimeoutError(f"wait_for_function: Timeout {timeout}ms exceeded.")
+            return
         if not self.answered:
             raise PlaywrightTimeoutError("wait_for_function: Timeout 30000ms exceeded.")
+
+    def content(self) -> str:
+        if self.content_error is not None:
+            raise self.content_error
+        return CHECK_PAGE.decode("utf-8")
 
 
 class _FakeBrowser:
@@ -519,7 +539,7 @@ def test_the_check_of_the_browser_is_answered_by_the_browser_and_the_feed_is_rea
 
     assert [call["url"] for call in calls] == [FEED] and sleeps == []  # the plain client asked once: that answer is not tried again
     assert browser.page.opened == [(FEED, 60000)] * 2
-    assert browser.page.waits == [(etl.CHECK_ANSWERED, 30000)]
+    assert browser.page.waits == [(etl.CHECK_ANSWERED, etl.CHECK_TIMEOUT_MS)]
     assert browser.closed
     saved = json.loads((root / "data" / "kdnuggets" / "kdnuggets.json").read_text(encoding="utf-8"))
     assert [article["title"] for article in saved] == ["A story"]
@@ -554,17 +574,13 @@ def test_the_browser_is_never_started_unless_the_server_answers_its_check(monkey
             etl.main()
 
 
-@pytest.mark.parametrize(
-    ("second", "answered", "before"),
-    [(_Navigation(403, CHECK_PAGE, "text/html"), False, [SAYS_THE_CHECK, NOT_ANSWERED]), (_Navigation(200, CHECK_PAGE, "text/html"), True, [SAYS_THE_CHECK])],
-    ids=["never answered", "asked again"],
-)
-def test_a_check_the_browser_does_not_pass_ends_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, second: _Navigation, answered: bool, before: list[str]) -> None:
-    """The page of the check again after the wait, whatever its status: the run ends with that cause, and nothing of what the browser
-    said is chained to the error (its message quotes the address)."""
+@pytest.mark.parametrize("status", [403, 200], ids=["a 403", "a 200"])
+def test_a_check_page_answered_again_ends_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, status: int) -> None:
+    """The page of the check again after a wait that saw it answered, whatever its status: the run ends with that cause, and nothing
+    of what the browser said is chained to the error (its message quotes the address). No budget ran out, so nothing is kept."""
     folder = _previous(root)
     _serve(monkeypatch, CHECK_ANSWER)
-    browser = _browser(monkeypatch, THE_CHECK, second, answered=answered)
+    browser = _browser(monkeypatch, THE_CHECK, _Navigation(status, CHECK_PAGE, "text/html"))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
     with pytest.raises(etl.KDnuggetsFeedUnavailable, match=NOT_PASSED) as failure:
@@ -573,7 +589,94 @@ def test_a_check_the_browser_does_not_pass_ends_the_run_and_keeps_the_previous_f
     assert str(failure.value) == f"{HOST}: {NOT_PASSED}"
     assert failure.value.__cause__ is None and failure.value.__context__ is None
     assert browser.closed and len(browser.page.opened) == 2
-    assert _said(caplog) == [*before, *_failed_by(NOT_PASSED)]
+    assert _said(caplog) == [SAYS_THE_CHECK, *_failed_by(NOT_PASSED)]
+    assert not (root / KEPT_PAGE).exists()  # the wait saw the check answered: no evidence is written
+    _assert_no_address(caplog.records)
+    _assert_kept(folder)
+
+
+def test_a_check_the_budget_cannot_answer_keeps_the_page_and_fails_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The budget for the check runs out with the check still on the page: the page is kept under its fixed name, as Pluralsight
+    keeps a page it could not read (T-477), and one line of warning names the file and the milliseconds the wait really took —
+    never a value of the page. The run fails with its one line of error as before, and the previous files are kept."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, THE_CHECK, _Navigation(403, CHECK_PAGE, "text/html"), answered=False)
+    monkeypatch.setattr(etl.time, "monotonic", iter([100.0, 130.123456]).__next__)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.KDnuggetsFeedUnavailable, match=NOT_PASSED) as failure:
+        etl.main()
+
+    kept = root / KEPT_PAGE
+    assert kept.exists()  # the page of the check, under the fixed name, overwrites the evidence of the run before it
+    assert kept.read_text(encoding="utf-8") == CHECK_PAGE.decode("utf-8")
+    assert _said(caplog) == [
+        SAYS_THE_CHECK,
+        f"{HOST}: the check of the browser was not answered in 30123 ms; the page it held is kept as {KEPT_PAGE}",
+        *_failed_by(NOT_PASSED),
+    ]
+    assert browser.closed and browser.page.waits == [(etl.CHECK_ANSWERED, etl.CHECK_TIMEOUT_MS)]
+    _assert_no_address(caplog.records)
+    assert sorted(path.name for path in folder.iterdir()) == sorted(NAMES + [kept.name])  # the evidence joins the folder of the run
+    for name in NAMES:
+        assert (folder / name).read_bytes() == PREVIOUS
+
+
+def test_a_check_that_needs_more_than_the_budget_keeps_the_page_and_fails_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A check that would clear, but not within the budget: the wait runs out all the same, and the same evidence and the same
+    failure follow."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, THE_CHECK, _Navigation(403, CHECK_PAGE, "text/html"), clears_after_ms=etl.CHECK_TIMEOUT_MS + 1000)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.KDnuggetsFeedUnavailable, match=NOT_PASSED):
+        etl.main()
+
+    assert browser.page.waits == [(etl.CHECK_ANSWERED, etl.CHECK_TIMEOUT_MS)]
+    assert (root / KEPT_PAGE).read_text(encoding="utf-8") == CHECK_PAGE.decode("utf-8")
+    (timeout_line,) = [line for line in _said(caplog) if "not answered in" in line]
+    assert timeout_line.endswith(f"kept as {KEPT_PAGE}") and " ms;" in timeout_line
+    assert sorted(path.name for path in folder.iterdir()) == sorted(NAMES + [KEPT_PAGE.rpartition("/")[2]])
+    for name in NAMES:
+        assert (folder / name).read_bytes() == PREVIOUS
+
+
+def test_a_check_answered_within_the_budget_reads_the_feed(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
+    """The check clears at 80% of the budget: the wait ends, the address is opened again and the feed is read; nothing is kept."""
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, THE_CHECK, _Navigation(), clears_after_ms=int(etl.CHECK_TIMEOUT_MS * 0.8))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = json.loads((root / "data" / "kdnuggets" / "kdnuggets.json").read_text(encoding="utf-8"))
+    assert [article["title"] for article in saved] == ["A story"]
+    assert browser.page.waits == [(etl.CHECK_ANSWERED, etl.CHECK_TIMEOUT_MS)] and browser.closed
+    assert len(browser.page.opened) == 2 and sleeps == []
+    assert not (root / KEPT_PAGE).exists()
+    assert _said(caplog) == [SAYS_THE_CHECK]
+
+
+def test_a_page_that_cannot_be_kept_says_so_and_the_run_ends_as_before(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Reading the page for the evidence fails: one line says the page could not be kept (the class of the error alone, and the
+    milliseconds still), and the run ends with its one line of error as it would have without the evidence."""
+    folder = _previous(root)
+    _serve(monkeypatch, CHECK_ANSWER)
+    browser = _browser(monkeypatch, THE_CHECK, _Navigation(403, CHECK_PAGE, "text/html"), answered=False, content_error=PlaywrightError(f"Page.content: the page was closed at {FEED}"))
+    monkeypatch.setattr(etl.time, "monotonic", iter([2000.0, 2030.0]).__next__)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(etl.KDnuggetsFeedUnavailable, match=NOT_PASSED):
+        etl.main()
+
+    assert _said(caplog) == [
+        SAYS_THE_CHECK,
+        f"{HOST}: the check of the browser was not answered in 30000 ms and its page could not be kept (Error)",
+        *_failed_by(NOT_PASSED),
+    ]
+    assert not (root / KEPT_PAGE).exists()
     _assert_no_address(caplog.records)
     _assert_kept(folder)
 

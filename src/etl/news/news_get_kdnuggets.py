@@ -15,6 +15,10 @@ tried again; any other 4xx, and an answer that carries a challenge, are not.
 When the server answers the address with its check of the browser (T-500), a page
 that asks for a proof of work in JavaScript, the feed is read through the Chromium
 of the image: it answers the check, and the same address then answers it the feed.
+When the budget of that wait runs out with the check still on the page, the page
+itself is kept as evidence under ``data/kdnuggets/kdnuggets_check_timeout.html`` —
+the way Pluralsight keeps a page it could not read (T-477) — and one line of warning
+names the file and the milliseconds the wait took.
 
 Usage:
     python src/etl/news/news_get_kdnuggets.py
@@ -172,7 +176,13 @@ CHECKED_BYTES = 4000  # of the answer, where the page of the check holds its scr
 # or because it never was there.
 CHECK_ANSWERED = "() => !document.documentElement.outerHTML.includes('HASHCASH_CONFIG')"
 NAVIGATION_TIMEOUT_MS = 60000
-CHECK_TIMEOUT_MS = 30000  # the proof of work takes about two seconds; past this, the address is asked for again as it is
+# The budget for the proof of work: it takes about two seconds, and the wait also covers a slow first paint. Past it the page is kept as
+# evidence (``KEPT_CHECK_PAGE``) to learn what the site held, and the address is asked for again as it is. The one number to tune when a
+# measurement of an active window says the check needs longer.
+CHECK_TIMEOUT_MS = 60000
+# The page of a check the budget did not answer, kept as evidence (the way Pluralsight keeps ``debug_page_failed_playwright.html``, T-477):
+# its path from the root of the project. The next run that times out overwrites it.
+KEPT_CHECK_PAGE = "data/kdnuggets/kdnuggets_check_timeout.html"
 
 
 def browser_check(response: requests.Response) -> bool:
@@ -204,13 +214,39 @@ def _open(page: Page, url: str) -> requests.Response:
     return response
 
 
+def _keep_the_page_of_the_check(page: Page, label: str, elapsed_ms: int) -> None:
+    """Keep what the page of the check held when the budget for it ran out, as evidence, under its fixed name.
+
+    One line of warning says what was kept and why, and the milliseconds the wait really took; a value of the page never enters the
+    line (the text of a page may quote the address). When the page cannot be read or the file written, one line says so instead: the
+    evidence never decides how the run ends (T-477).
+
+    Args:
+        page: The page of the browser, still holding the check.
+        label: What names the feed in the log: its host.
+        elapsed_ms: The milliseconds the wait for the check really took.
+    """
+    try:
+        held = page.content()  # what the browser holds, read before the file is opened: a page that cannot be read leaves no empty evidence behind
+        kept = os.path.join(get_project_root(), KEPT_CHECK_PAGE)
+        os.makedirs(os.path.dirname(kept), exist_ok=True)
+        with open(kept, "w", encoding="utf-8") as evidence:
+            evidence.write(held)
+    except (PlaywrightError, OSError) as exc:
+        # The class of the error alone: the message of the browser quotes the address (T-410).
+        logger.warning(f"{label}: the check of the browser was not answered in {elapsed_ms} ms and its page could not be kept ({type(exc).__name__})")
+        return
+    logger.warning(f"{label}: the check of the browser was not answered in {elapsed_ms} ms; the page it held is kept as {KEPT_CHECK_PAGE}")
+
+
 def _feed_through_the_browser(url: str, label: str) -> feedparser.FeedParserDict | str:
     """The feed at ``url``, read through the Chromium of the image, which answers the check of the server (T-500).
 
     The browser opens the address under its own name. When it is answered the page of the check, the reading waits until the
-    page is gone and the address is opened again. That answer is judged as the answer of the plain client is (the same
-    refusals, and never a second chance), after the one of its own: the page of the check again. The browser is the Chromium
-    of the image alone: no remote browser is tried.
+    page is gone and the address is opened again. When the budget of the wait runs out, the page is kept as evidence first
+    (``_keep_the_page_of_the_check``), and the address is asked for again as it is. That answer is judged as the answer of the
+    plain client is (the same refusals, and never a second chance), after the one of its own: the page of the check again. The
+    browser is the Chromium of the image alone: no remote browser is tried.
 
     Args:
         url: The address of the feed. It is opened and never logged.
@@ -235,10 +271,11 @@ def _feed_through_the_browser(url: str, label: str) -> feedparser.FeedParserDict
             page = browser.new_context().new_page()
             response = _open(page, url)
             if browser_check(response):
+                started = time.monotonic()
                 try:
                     page.wait_for_function(CHECK_ANSWERED, timeout=CHECK_TIMEOUT_MS)
                 except PlaywrightTimeoutError:
-                    logger.warning(f"{label}: the check of the browser was not answered in {CHECK_TIMEOUT_MS // 1000} s")
+                    _keep_the_page_of_the_check(page, label, round((time.monotonic() - started) * 1000))
                 response = _open(page, url)
         except PlaywrightError as exc:
             # What the browser says of a page it could not open quotes the address: the class of the error alone.
