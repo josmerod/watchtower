@@ -76,7 +76,7 @@
       row.style.display = hide && isRead ? "none" : "";
     });
     updateNotes(hide);
-    var text = set.size ? set.size + " leidos" : "";
+    var text = set.size ? set.size + " leídos" : "";
     document.querySelectorAll("." + COUNT_CLASS).forEach(function (badge) {
       if (badge.textContent !== text) {
         badge.textContent = text;
