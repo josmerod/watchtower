@@ -5,7 +5,7 @@ a local error.
 address, key included) and next to it the address itself, at WARNING and at ERROR. The handlers that close ``check()`` and ``run()``
 wrote it as it was too. All four say ``error_text(e)`` now, and the two of the page name the watcher by its name: the address of its
 page stays at INFO alone (T-446). The three lines of the state and of the events quote local errors of files, in handlers that hold
-no request: they stay, and a test pins each.
+no request: they stay, and a test pins each; the line of the saving says also what is lost and what happens next (T-506).
 
 Every watcher is built under ``tmp_path``, and its session is a double that fails as a test says: no request, nothing under the
 checkout's ``data/``. The address and the key below are made up.
@@ -182,7 +182,9 @@ def test_a_local_error_of_the_page_keeps_its_message_on_every_retry(watcher: Pag
 
 def test_the_lines_of_the_state_and_of_the_events_quote_a_local_error_alone(make, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """The three lines that stay: the state file, its saving and the record of an event quote a local error of a file, in a handler
-    that holds no request. Green before the change and still: it pins what stays."""
+    that holds no request. The line of the saving says besides what is lost and what happens next (T-506): the verdict of the check
+    already happened, only the state is lost, and a watcher that starts again runs a first check — one change event can be lost,
+    never a record."""
     cut = "{not json"
     try:
         json.loads(cut)
@@ -199,4 +201,5 @@ def test_the_lines_of_the_state_and_of_the_events_quote_a_local_error_alone(make
     fresh._record_event("change_detected", "a", "b")
 
     assert fresh.previous_state["last_value"] is None
-    assert errors(caplog) == [f"Error loading state file: {said}", "Error saving state file: denied", "Error recording event: denied"]
+    lost = "the verdict of this check stands and its events stay; only the state is lost, and a watcher that starts again runs a first check, so one change event can be lost — never a record"
+    assert errors(caplog) == [f"Error loading state file: {said}", f"Error saving state file: denied — {lost}", "Error recording event: denied"]

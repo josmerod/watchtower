@@ -143,7 +143,9 @@ def test_a_trip_and_a_state_that_cannot_be_saved_are_said_under_the_etl_logger(e
         assert etl.circuit_breaker.state.is_open
         etl.run()  # the open breaker skips the third run
 
-    said = "Failed to save circuit breaker state for test_circuit_breaker: Disk full"
+    # The line names the breaker's ETL, then what is lost and what happens next (T-506): the decision of this run was already made,
+    # the next one starts from the state saved before it (closed when none was ever saved), and an unsaved state never trips the breaker.
+    said = "Failed to save circuit breaker state for test_circuit_breaker: Disk full — the decision of this run stands; the next one reads the state saved before it, or none and starts closed, so a state that cannot be saved never trips the breaker by itself"
     assert [(name, level, message) for name, level, message in _lines_of_the_breaker(caplog) if level == "ERROR"] == [
         ("ETL.test_circuit_breaker", "ERROR", said),
         ("ETL.test_circuit_breaker", "ERROR", "Circuit breaker for test_circuit_breaker TRIPPED after 2 failures."),

@@ -96,6 +96,10 @@ class BaseWatcher(ABC):
     def _save_state(self, state: dict[str, Any]) -> None:
         """Save the current state to the state file.
 
+        The check that led here already gave its verdict: a state that cannot be saved never takes one back (T-506). What is
+        lost is the state alone, and a watcher that starts again reads none and runs a first check, so one change event can be
+        lost with it; a record never is (the events are files of their own).
+
         Args:
             state: State dictionary to save
         """
@@ -103,7 +107,8 @@ class BaseWatcher(ABC):
             state_json = json.dumps(state, indent=2, ensure_ascii=False)
             self.state_file.write_text(state_json, encoding="utf-8")
         except Exception as e:
-            self.logger.error(f"Error saving state file: {e!s}")
+            lost = "the verdict of this check stands and its events stay; only the state is lost, and a watcher that starts again runs a first check, so one change event can be lost — never a record"
+            self.logger.error(f"Error saving state file: {e!s} — {lost}")
 
     def _record_event(
         self,
