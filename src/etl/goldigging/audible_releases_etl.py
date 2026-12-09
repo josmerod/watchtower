@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
 from src.etl.base import BaseETL
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.utils.file_system import write_json_whole
 
 AUDIBLE_BASE = "https://www.audible.es"
@@ -262,6 +263,10 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
 
         Records keep the scavenging display shape consumed by the dashboard
         Scavenging tab (see SCAVENGING_SOURCES in the tab component).
+
+        Raises:
+            ETLError: The JSON file of this run cannot be written (T-506). Nothing is saved then, and the file of the run before
+                stays as it is.
         """
         if not data:
             self.logger.warning("No data to load for Audible Releases.")
@@ -273,8 +278,13 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
         try:
             write_json_whole(json_file, data)
             self.logger.info(f"Saved {len(data)} entries to {json_file}")
-        except (OSError, TypeError, ValueError) as e:
+        except (TypeError, ValueError) as e:
             self.logger.error(f"Failed creating JSON: {error_text(e)}")
+        except OSError as e:
+            # A write that cannot be finished fails the run (T-506), as a failed page of the extract does (T-494): the base class
+            # ends the run, and the file of the run before stays as it is.
+            self.logger.error(f"Failed creating JSON: {error_text(e)}")
+            raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept", etl_name=self.name, phase="load") from e
 
         try:
             df = pd.DataFrame(data)

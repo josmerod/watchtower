@@ -10,6 +10,7 @@ import pandas as pd
 from dateutil import parser as date_parser
 
 from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 
@@ -183,11 +184,23 @@ def process_category(category: str, sources: dict[str, dict[str, str]]) -> tuple
 
 
 def _write_output(entries: list[dict[str, Any]], json_path: Path, csv_path: Path) -> None:
-    """Helper to write JSON and CSV output."""
+    """Helper to write JSON and CSV output.
+
+    Raises:
+        ETLError: The JSON file cannot be written (T-506). The error comes out of the helper and of its callers, and the run
+            ends with nothing saved and the previous files as they were.
+    """
     try:
         write_json_whole(json_path, entries)
-    except (OSError, TypeError, ValueError) as e:
+    except (TypeError, ValueError) as e:
+        # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
         logger.error(f"Error writing JSON to {json_path}: {error_text(e)}")
+    except OSError as e:
+        # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410).
+        # A write that cannot be finished fails the run (T-506): the error comes out of the helper, of ``process_category`` and of
+        # ``main()``, and the previous files stay as they were.
+        logger.error(f"Error writing JSON to {json_path}: {error_text(e)}")
+        raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept") from e
 
     try:
         df = pd.DataFrame(entries)

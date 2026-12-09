@@ -348,7 +348,7 @@ HANDLERS = [
 
 @pytest.mark.parametrize("handler", HANDLERS)
 def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(monkeypatch, caplog: pytest.LogCaptureFixture, handler: _Handler) -> None:
-    """T-447. The handler wrote the error as it was, and the message of an error of the browser repeats the address of the page. The line says what ``error_text`` keeps of it now: its class alone. The level, the logger and the rest of the wording stay, the handler still catches, and the address is in no line."""
+    """T-447. The handler wrote the error as it was, and the message of an error of the browser repeats the address of the page. The line says what ``error_text`` keeps of it now: its class alone. The level, the logger and the rest of the wording stay, the handler still catches, and the address is in no line. The handler of the JSON file of the load says it and lets the error out as ``ETLError`` now: the run ends, and the file of the run before stays (T-506)."""
     mistake = an_error_naming_an_address(handler.kind)
     etl = viajeros.ViajerosPrivatasETL(max_pages=1)
     with caplog.at_level(logging.WARNING, logger=etl.logger.name):  # the loud levels alone: an address at INFO stays (T-446)
@@ -359,9 +359,14 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
             handler.break_it(monkeypatch, etl, None, mistake)
             if handler.where == "in the transform":
                 assert etl.transform([a_raw_deal()]) == []  # the deal is skipped, as before
+            elif handler.line == "Error saving JSON file":
+                with pytest.raises(ETLError) as caught:
+                    etl.load([a_deal()])
+                assert caught.value.__cause__ is mistake  # the error of the write is under the one the load ends with
+                assert not (etl.output_dir / "viajeros_piratas_deals.json").exists()  # the file whose write failed is not there, as before
             else:
                 etl.load([a_deal()])
-                assert (etl.output_dir / "viajeros_piratas_deals.json").exists() is (handler.line == "Error saving CSV file")  # the file whose write failed is not there, as before
+                assert (etl.output_dir / "viajeros_piratas_deals.json").exists()  # the JSON is written; the CSV is the one that failed, as before
 
     loud = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith(handler.line)]
     assert loud == [(handler.level, f"{handler.line}: {handler.kind.__name__}")]
