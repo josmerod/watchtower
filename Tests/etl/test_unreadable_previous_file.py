@@ -118,7 +118,43 @@ def coursera(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     return Reader("coursera", lambda: scraper.save_courses([course]), Path(scraper.courses_file), module.logger.name, "list of courses", "list", "dict", {}, None)  # the reading saves when it goes on: not a pure reader
 
 
-BUILDERS: dict[str, Callable[..., Reader]] = {"pluralsight": pluralsight, "gumroad": gumroad, "coursera": coursera}
+# --- courses ---#
+
+
+def linkedin_learning(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    module = importlib.import_module("src.etl.courses.linkedin_learning_etl")
+    etl = module.LinkedInLearningETL(max_pages=1)
+    return Reader("linkedin-learning", etl._load_existing_courses, etl.data_dir / "linkedin_learning_courses.json", etl.logger.name, "list of courses", "list", "dict", {"etl_name": "linkedin_learning", "phase": "load"}, [])
+
+
+def aws_skill_builder(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    module = importlib.import_module("src.etl.courses.aws_skill_builder_etl")
+    etl = module.AwsSkillBuilderETL(name="aws_test")
+    return Reader("aws-skill-builder", etl._load_previous_records, etl.courses_file, module.logger.name, "list of courses", "list", "dict", {"etl_name": "aws_test", "phase": "transform"}, {})
+
+
+def gcp_skills_boost(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    module = importlib.import_module("src.etl.courses.gcp_skills_boost_etl")
+    etl = module.GcpSkillsBoostETL(name="gcp_test")
+    return Reader("gcp-skills-boost", etl._load_detection_times, etl.courses_file, module.logger.name, "list of courses", "list", "dict", {"etl_name": "gcp_test", "phase": "transform"}, {})
+
+
+def ms_applied_skills(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The ETL reads its file as it is built, and the reading is asked again here: it ends the building with the error before any run."""
+    module = importlib.import_module("src.etl.courses.ms_applied_skills_etl")
+    etl = module.MsAppliedSkillsETL()
+    return Reader("ms-applied-skills", etl._load_previous_state, etl.output_file, module.logger.name, "list of credentials", "list", "dict", {"etl_name": "ms_applied_skills_etl"}, {})
+
+
+BUILDERS: dict[str, Callable[..., Reader]] = {
+    "pluralsight": pluralsight,
+    "gumroad": gumroad,
+    "coursera": coursera,
+    "linkedin-learning": linkedin_learning,
+    "aws-skill-builder": aws_skill_builder,
+    "gcp-skills-boost": gcp_skills_boost,
+    "ms-applied-skills": ms_applied_skills,
+}
 
 
 def build(name: str, root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:

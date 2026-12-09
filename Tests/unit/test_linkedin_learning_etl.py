@@ -12,6 +12,7 @@ import pytest
 from src.config.settings import get_settings
 from src.etl.courses import linkedin_learning_etl
 from src.etl.courses.linkedin_learning_etl import LinkedInLearningETL
+from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
 from src.models.course import LinkedInLearningCourseModel
 from Tests.conftest import run_coroutine
@@ -85,6 +86,34 @@ def test_transform_rejects_bad_rating() -> None:
 
     assert len(transformed) == 1
     assert transformed[0].rating is None
+
+
+CUT = b'[{"title": "Kept from the run bef'  # cut where a run died while writing: not JSON
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def test_load_with_a_file_of_the_run_before_that_cannot_be_read_ends_with_error_and_writes_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    """T-496. The load merges what the run read into the file of the run before, which was cut where a run died. Until 2026-12-09 a line of warning answered an empty list, and the load wrote the file, its CSV and the file about the run with the courses of this run alone: every course of the runs before was lost. The load ends with ``ETLError`` before anything is written: the file stays byte for byte."""
+    etl = LinkedInLearningETL(max_pages=1)
+    output_file = etl.data_dir / "linkedin_learning_courses.json"
+    output_file.write_bytes(CUT)
+    courses = etl.transform([{"title": "A course of this run", "url": "https://example.invalid/courses/a-course"}])  # a made-up address: no site is asked
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(CUT.decode())}): the run ends here and leaves the file as it is"
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
+        with pytest.raises(ETLError) as caught:
+            etl.load(courses)
+
+    assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {"etl_name": "linkedin_learning", "phase": "load"}
+    assert output_file.read_bytes() == CUT  # the file of the run before, byte for byte: not what the run read alone
+    assert not (etl.data_dir / "linkedin_learning_courses.csv").exists() and not (etl.data_dir / "last_run_info.json").exists()
+    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", reason, False)]
 
 
 def test_parse_provider_page_extracts_courses() -> None:

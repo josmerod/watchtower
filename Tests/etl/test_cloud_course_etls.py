@@ -18,6 +18,7 @@ from src.config.settings import get_settings
 from src.etl.base import ETLError  # What BaseETL.run() raises once a stage has used its retries
 from src.etl.courses import aws_skill_builder_etl as aws
 from src.etl.courses import gcp_skills_boost_etl as gcp
+from src.exceptions.base import error_text
 from src.models.course import AwsSkillBuilderModel
 from Tests.etl import etl_log_types_support as s
 from Tests.etl.clocks import madrid_clock, utc_clock
@@ -227,6 +228,35 @@ def test_extract_fails_when_no_page_could_be_read(monkeypatch):
 
     with pytest.raises(aws.ClassCentralRateLimited):
         etl.extract()
+
+
+CUT = b'[{"title": "Kept from the run bef'  # cut where a run died while writing: not JSON
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def test_aws_through_a_run_a_file_of_the_run_before_that_cannot_be_read_ends_the_run_with_error_and_writes_nothing(monkeypatch, caplog):
+    """T-496. Both listings are read, and then the transform reads the file of the run before, which was cut where a run died. Until 2026-12-09 the transform answered an empty map for it, with a line of warning, and the run went on: the file was written again with the courses of this run alone, every course of the runs before was lost with its date of first detection, and the run ended well. The run ends with ``ETLError``: the file stays byte for byte."""
+    pages = {("spanish", "created-up", 1): SPANISH_PAGE, ("spanish", "created-up", 2): SPANISH_PAGE, ("english", "rating-up", 1): ENGLISH_PAGE, ("english", "rating-up", 2): ENGLISH_PAGE}
+    etl, calls = _aws_etl(monkeypatch, pages)
+    etl.max_retries = 0  # one attempt of the stage, so nobody waits before a retry
+    etl.courses_file.parent.mkdir(parents=True)
+    etl.courses_file.write_bytes(CUT)
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(CUT.decode())}): the run ends here and leaves the file as it is"
+
+    with caplog.at_level(logging.WARNING, logger=aws.logger.name):
+        with pytest.raises(ETLError) as caught:
+            etl.run()
+
+    assert error_text(caught.value) == f"ETLError: ETL process 'aws_test' failed: ETLError: {reason}"
+    assert etl.courses_file.read_bytes() == CUT  # the file of the run before, byte for byte: not what the run read alone
+    assert len(calls) == 4  # both listings were read once before the transform failed
+    assert s.loud(caplog, aws.logger.name) == [s.Said("ERROR", reason, False)]
 
 
 def test_aws_a_rate_limit_on_the_first_page_is_named_in_the_summary_with_the_words_of_the_module(monkeypatch, tmp_path):

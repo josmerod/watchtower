@@ -9,6 +9,9 @@ giving no course as the first page of the listing, keeps its HTML as evidence un
 ``data/linkedin_learning/output/debug_page_failed_playwright.html``, which the next page that fails overwrites, and one line
 at WARNING names the file by its path from the root of the project. A page that fails ends the reading with its error: the
 base class fails the run and nothing is written.
+
+What the run keeps (T-496): the file of the run before is read whole before the load writes anything. A file that is there
+and cannot be read whole ends the load with its error; a missing one is the first run.
 """
 
 import asyncio
@@ -21,6 +24,7 @@ from typing import Any
 from bs4 import BeautifulSoup
 
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.models.course import LinkedInLearningCourseModel
 from src.utils.datetime_utils import sortable_date, utc_now, utc_stamp
@@ -105,23 +109,38 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
         self.logger.info("Transformed %d valid courses", len(transformed))
         return transformed
 
+    def _load_existing_courses(self) -> list[dict[str, Any]]:
+        """The courses of the file of the run before, whole, or the run ends with its error before anything is written (T-496).
+
+        The file is missing only before the first run that loads: the answer is then an empty list. A file that is there and cannot
+        be read whole raises ``ETLError``. Until 2026-12-09 a line of warning answered an empty list, and ``load()`` went on to
+        write the file, its CSV and the file about the run with the courses of this run alone: every course of the runs before was
+        lost, and the run ended well.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
+        """
+        existing = read_previous(self.data_dir / "linkedin_learning_courses.json", what="list of courses", shape=list, each=dict, logger=self.logger, etl_name=self.name, phase="load")
+        if existing is None:  # the file is missing, as before the first run that loads
+            return []
+        self.logger.info("Loaded %d existing courses", len(existing))
+        return existing
+
     def load(self, data: list[LinkedInLearningCourseModel]) -> None:
-        """Save to data/linkedin_learning/linkedin_learning_courses.json."""
+        """Save to data/linkedin_learning/linkedin_learning_courses.json, merged with the courses of the run before.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole. Nothing is written then (T-496).
+        """
         if not data:
             self.logger.warning("No courses to save")
             return
 
         courses_data = [course.model_dump() for course in data]
 
-        # Load existing
+        # The file of the run before is read whole before anything is written (T-496)
         output_file = self.data_dir / "linkedin_learning_courses.json"
-        existing: list[dict[str, Any]] = []
-        if output_file.exists():
-            try:
-                existing = json.loads(output_file.read_text(encoding="utf-8"))
-                self.logger.info("Loaded %d existing courses", len(existing))
-            except (OSError, json.JSONDecodeError) as e:
-                self.logger.warning("Could not load existing courses: %s", e)
+        existing = self._load_existing_courses()
 
         # Merge + dedupe by URL (keep newer scraped_at). The stamps are compared as instants, through the one date reader:
         # as text, 06:00:00+01:00 was more than 05:30:00, and it is half an hour earlier.

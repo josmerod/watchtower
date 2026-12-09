@@ -192,6 +192,7 @@ def _linkedin(root: Path, monkeypatch) -> whole.Saver:
     module = _module("src.etl.courses.linkedin_learning_etl")
     etl = whole.etl_without_a_run("src.etl.courses.linkedin_learning_etl", "LinkedInLearningETL", root / "data" / "linkedin_learning" / "output")
     etl.data_dir.mkdir(parents=True)
+    etl.name = "linkedin_learning"  # the reading of the file of the run before names its ETL in the error it ends with (T-496)
     whole.freeze_clock(module, monkeypatch, STAMP)
     return whole.saver(
         etl.load,

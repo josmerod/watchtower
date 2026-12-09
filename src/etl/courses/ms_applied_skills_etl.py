@@ -18,6 +18,7 @@ from typing import Any, cast
 import requests
 
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.models.course import MsAppliedSkillModel
 from src.utils.file_system import write_json_whole
@@ -104,21 +105,23 @@ class MsAppliedSkillsETL(BaseETL):
         self.previous_state: dict[str, str] = {}
         self._load_previous_state()
 
-    def _load_previous_state(self) -> None:
-        """Loads previous data to preserve the `first_detected_at` timestamps."""
-        if self.output_file.exists():
-            try:
-                with open(self.output_file, encoding="utf-8") as f:
-                    data = json.load(f)
-                    for item in data:
-                        url = item.get("url")
-                        detected_at = item.get("first_detected_at")
-                        if url and detected_at:
-                            self.previous_state[url] = detected_at
-            except json.JSONDecodeError:
-                logger.warning(f"Could not decode JSON from {self.output_file}. Starting fresh.")
-            except Exception as e:
-                logger.error(f"Error loading previous state: {e}")
+    def _load_previous_state(self) -> dict[str, str]:
+        """The `first_detected_at` of each known credential, by URL: what only the file of the run before holds.
+
+        The file is read whole as the ETL is built, and a file that is there and cannot be read whole ends the building with its
+        error, before any run (T-496). Until 2026-12-09 it gave an empty state, with a line, and the next run wrote the file again
+        with the credentials of that run alone: every instant of detection of the runs before was lost, and the run ended well.
+
+        Returns:
+            The state, which is also what ``self.previous_state`` holds.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
+        """
+        records = read_previous(self.output_file, what="list of credentials", shape=list, each=dict, logger=logger, etl_name=self.name)
+        state = {item["url"]: item["first_detected_at"] for item in records or [] if item.get("url") and item.get("first_detected_at")}
+        self.previous_state = state
+        return state
 
     def extract(self) -> list[dict[str, Any]]:
         """Extracts data from the Microsoft Learn Catalog API."""

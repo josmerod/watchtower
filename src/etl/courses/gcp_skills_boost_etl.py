@@ -9,6 +9,7 @@ from typing import Any
 
 from src.constants.etl import SCRAPER_BRANDED_USER_AGENT
 from src.etl.base import BaseETL
+from src.etl.previous_file import read_previous
 from src.exceptions.base import error_text
 from src.models.course import GcpSkillsBoostModel
 from src.utils.file_system import write_json_whole
@@ -92,16 +93,19 @@ class GcpSkillsBoostETL(BaseETL[dict[str, Any], dict[str, Any]]):
         return items
 
     def _load_detection_times(self) -> dict[str, str]:
-        """First detection time of each known course, by URL without query string."""
-        if not self.courses_file.exists():
+        """First detection time of each known course, by URL without query string.
+
+        The file of the run before is read whole, or the reading ends with its error before anything is written (T-496): the
+        instants of detection are what only that file holds. Until 2026-12-09 a file that could not be read gave an empty map,
+        with a line of warning, and the run wrote the file again with the courses of this run alone, detected now.
+
+        Raises:
+            ETLError: The file of the run before is there and cannot be read whole.
+        """
+        old_data = read_previous(self.courses_file, what="list of courses", shape=list, each=dict, logger=logger, etl_name=self.name, phase="transform")
+        if old_data is None:  # the file is missing, as before the first run
             return {}
-        try:
-            with open(self.courses_file, encoding="utf-8") as f:
-                old_data = json.load(f)
-            return {str(course.get("url", "")).split("?", 1)[0]: course["first_detected_at"] for course in old_data if course.get("url") and course.get("first_detected_at")}
-        except Exception as e:
-            logger.warning(f"Failed to load existing GCP courses for timestamp tracking: {e}")
-            return {}
+        return {str(course.get("url", "")).split("?", 1)[0]: course["first_detected_at"] for course in old_data if course.get("url") and course.get("first_detected_at")}
 
     def transform(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Build one record per catalog path, keeping `first_detected_at` of the courses already known."""
