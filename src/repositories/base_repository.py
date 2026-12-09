@@ -96,7 +96,8 @@ class BaseRepository(ABC, Generic[T]):
         self.optional = optional
 
         self._cache: CacheEntry[T] | None = None
-        self._logger = get_logger(self.__class__.__name__)
+        # The path of the module of the class that asks, and its class: in the common log a line says which module spoke (T-497).
+        self._logger = get_logger(f"{type(self).__module__}.{type(self).__name__}")
 
     def load_data(self) -> T:
         """Load data from source.

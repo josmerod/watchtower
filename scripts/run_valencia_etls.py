@@ -20,7 +20,7 @@ sys.path.insert(0, str(project_root))
 from src.etl.news.valencia_events_etl import ValenciaEventsETL
 from src.utils.logging import get_logger
 
-logger = get_logger("ValenciaETLRunner")
+logger = get_logger("scripts.run_valencia_etls")  # the path of this file: run by its path, ``__name__`` is ``__main__`` (T-497)
 
 
 def run_valencia_events_etl():

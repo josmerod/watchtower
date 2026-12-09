@@ -47,7 +47,8 @@ from src.utils.backup_utils import add_folder_to_zip
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger("RunBackup")
+# Run by its path after every cycle, where ``__name__`` is ``__main__``: the logger is named with the path of this file (T-497).
+logger = get_logger("run_backup")
 
 BACKUP_DIR_NAME = "backups"
 ARCHIVE_PREFIX = "backup_data_logs"

@@ -21,10 +21,11 @@ from src.watchers import base_watcher, ms_skills_watcher
 from src.watchers.ms_skills_watcher import MSAppliedSkillsWatcher
 from Tests.conftest import run_coroutine
 
-# Typed by hand, although T-491 asks for the name of a logger to be read off the object that keeps it: Tests/unit/test_ms_skills_watcher_failed_page.py
-# imports ``LOGGER`` by name and compares ``record.name`` to it, so it must be the name already when that module is imported, and no
+# Read off the class, as the base reads it (T-497): the path of the module of the watcher and its name. It has to be the name already
+# when ``Tests/unit/test_ms_skills_watcher_failed_page.py`` imports ``LOGGER`` by name and compares ``record.name`` to it, and no
 # watcher is built by then. The ``watcher`` fixture fails every test if the name parts ways with the logger the watcher gives itself.
-LOGGER = "Watcher_ms_applied_skills"
+NAME = "ms_applied_skills"  # the name the watcher takes when none is given
+LOGGER = f"{MSAppliedSkillsWatcher.__module__}.{NAME}"
 
 # Made up for the tests of the watcher: the host, the key and the address of the page of one skill of the catalog.
 HOST = "example.invalid"
@@ -203,6 +204,7 @@ def watcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MSAppliedSkillsW
 @pytest.fixture
 def no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     """The waits of the watcher cost nothing here: the polite pause between two skills and the back-off of its HTTP client."""
+
     async def no_sleep(seconds: float) -> None:
         return None
 

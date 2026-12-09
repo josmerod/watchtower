@@ -26,13 +26,9 @@ from src.config.settings import Settings
 from src.exceptions.base import error_frames, error_text
 from src.utils.logging import get_logger
 
-# Configure basic logging
-# Using a named logger is better practice
-module_logger = get_logger(f"watchtower.{__name__}")
-# Ensure basicConfig is called only once, preferably at application entry point.
-# If not, this might interfere with existing logging setups.
-# For a utility module, it's often better to just get the logger and let the app configure it.
-# However, for standalone testing (if __name__ == '__main__'), basicConfig is useful.
+# The one logger of the module, under its path (T-497). A literal, not ``__name__``: the standalone block at the end runs this
+# file as ``__main__``, and must write under the same name as ``run_backup.py`` reads the module under.
+module_logger = get_logger("src.utils.backup_utils")
 
 
 def add_folder_to_zip(zipf: zipfile.ZipFile, folder_path: Path, project_root: Path) -> int:

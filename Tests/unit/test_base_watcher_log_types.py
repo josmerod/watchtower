@@ -26,7 +26,6 @@ HOST = "example.invalid"  # made up
 KEY = "NOT-A-REAL-KEY"  # made up
 KEYED = f"https://{HOST}/page?key={KEY}"  # the page of the watcher, as its address comes in the message of a request error
 NAME = "made_up"
-LOGGER = f"Watcher_{NAME}"
 
 
 class Page(BaseWatcher):
@@ -37,6 +36,9 @@ class Page(BaseWatcher):
 
     def has_changed(self, old_value: Any, new_value: Any) -> bool:
         return old_value != new_value
+
+
+LOGGER = f"{Page.__module__}.{NAME}"  # read off the class of the double, as the base reads it: the path of its module and the name (T-497)
 
 
 class Proxies:

@@ -33,7 +33,7 @@ class RepositoryManager:
         """
         self.name = name
         self._repositories: dict[str, BaseRepository] = {}
-        self._logger = get_logger(f"RepositoryManager.{name}")
+        self._logger = get_logger(f"{type(self).__module__}.{type(self).__name__}.{name}")  # the path, the class and the name (T-497)
 
     def register(self, key: str, repository: BaseRepository) -> None:
         """Register a repository.
@@ -182,7 +182,7 @@ class AggregatedRepository(DataFrameRepository):
         self.name = name
         self.repositories = repositories
         self.merge_column = merge_column
-        self._logger = get_logger(f"AggregatedRepository.{name}")
+        self._logger = get_logger(f"{type(self).__module__}.{type(self).__name__}.{name}")  # the path, the class and the name (T-497)
 
     def load_data(self) -> pd.DataFrame:
         """Load and aggregate data from all repositories.

@@ -33,7 +33,7 @@ HOST = "example.invalid"  # made up
 KEY = "NOT-A-REAL-KEY"  # made up
 KEYED = f"https://{HOST}/api/query?search_query=cat:cs.AI&key={KEY}"  # the page of the watcher, as a client writes it in the message of an error
 NAME = "made_up"
-LOGGER = f"Watcher_{NAME}"
+LOGGER = f"{ArxivWatcher.__module__}.{NAME}"  # read off the class, as the base reads it: the path of its module and the name (T-497)
 ETL_LOGGER = "ETL.arxiv"  # the name the ETL gives its own logger
 ATTEMPTS = ArxivWatcher.REQUEST_ATTEMPTS
 

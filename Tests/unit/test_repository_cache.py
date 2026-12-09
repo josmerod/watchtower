@@ -289,13 +289,14 @@ def test_the_repository_writes_no_line_at_warning_or_above_for_a_file_it_cannot_
     """One ERROR line per unreadable file, and it is the tab's: a broken file and a missing one are said at DEBUG here (T-454)."""
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")
+    said_as = ListRepository(tmp_path / "none.json")._logger.name  # read off the class, never typed (T-491): the path of its module since T-497
     with caplog.at_level(logging.DEBUG):
         for repo in (ListRepository(broken), ListRepository(tmp_path / "missing.json")):
             with pytest.raises(RepositoryError):
                 repo.get()
 
     assert [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING] == []
-    assert [message for level, message in _said(caplog, "ListRepository") if level == logging.DEBUG] == [
+    assert [message for level, message in _said(caplog, said_as) if level == logging.DEBUG] == [
         f"Failed to read file {broken}: {_what_json_says_of('{not json')}",
         f"Failed to load data from {tmp_path / 'missing.json'}: FileNotFoundError",  # its message only repeated the path that opens this one
     ]

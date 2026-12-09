@@ -64,7 +64,7 @@ class NLPContentClassifier:
             name (str): Name of the classifier, used for logging and storing models
         """
         self.name = name
-        self.logger = get_logger(f"NLP_{name}")
+        self.logger = get_logger(f"{type(self).__module__}.{name}")  # the path of the module and the name of the classifier (T-497)
 
         # Ensure necessary NLTK data is available
         self._download_nltk_resources()

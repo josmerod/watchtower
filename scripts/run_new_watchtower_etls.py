@@ -19,7 +19,7 @@ from typing import Any
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger("NewWatchtowerETLs")
+logger = get_logger("scripts.run_new_watchtower_etls")  # the path of this file: run by its path, ``__name__`` is ``__main__`` (T-497)
 
 
 def run_enhanced_free_games():

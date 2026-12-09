@@ -29,7 +29,7 @@ from src.utils.logging import get_logger
 from src.watchers.base_watcher import BaseWatcher
 
 # The logger of the module, named by its path as a module with an entry point does: run by its own file, ``__name__`` is
-# "__main__". The lines of the watcher itself come from the logger of its class (``Watcher_ms_applied_skills``), as before.
+# "__main__". The lines of the watcher itself come from the logger of its class, under this path and its name since T-497.
 logger = get_logger("src.watchers.ms_skills_watcher")
 
 # Where the HTML of the browse page is kept when the run ends with an error (T-474): under the events of the watcher, inside

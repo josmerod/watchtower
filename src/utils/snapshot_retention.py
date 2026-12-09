@@ -34,7 +34,8 @@ from src.utils.datetime_utils import naive_utc, utc_now
 from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 
-logger = get_logger(f"watchtower.{__name__}")
+# A literal, not ``__name__``: the orchestrator runs this module with ``python -m``, where ``__name__`` is ``__main__`` (T-497).
+logger = get_logger("src.utils.snapshot_retention")
 
 #: Filename stems that hold mutable state and must never be pruned.
 _PROTECTED_NAMES = {"state.json", "etl_state.json"}
