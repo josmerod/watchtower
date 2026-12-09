@@ -7,7 +7,7 @@ empty value instead, with a line of warning or with none, and the run went on an
 read alone: what only the file held was lost, and the run ended well. Gumroad ended its run first (T-493);
 ``read_previous`` is its reading, for every ETL whose file holds what no run reads again.
 
-A cache, which the source gives again, is not read through here: it starts over, as it did. ``Tests/unit/test_previous_file_readers.py`` keeps the list of the files read under ``src/etl``, each with the reason it is one or the other.
+A cache, which the source gives again, is not read through here: it starts over, as it did. ``Tests/unit/test_previous_file_readers.py`` keeps the list of the readers under ``src/etl`` and ``src/watchers`` that still take a file as empty, each with the reason it may, and fails on one that is not on it. ``Tests/etl/test_unreadable_previous_file.py`` holds a row for every reading through ``read_previous``.
 
 What a damaged file costs: the source ends every run with an error, and the freshness watcher says it is stale, until
 the file is mended or taken away by hand. That is the point: a file nothing overwrites can still be mended.

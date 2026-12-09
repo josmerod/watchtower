@@ -9,6 +9,10 @@ the real library, offline, over a tab of its own.
 
 Since T-376 the module takes no ``--days``: the option was passed to yt-dlp under a name the library reads
 on its command line alone, and a flat listing states no upload date for any short to compare a window with.
+
+Since T-496 a file of the run before that cannot be read whole ends the run before the channel is asked:
+the file keeps the shorts the tab no longer lists. Its reading is in the table of
+``test_unreadable_previous_file.py``; here the run.
 """
 
 import argparse
@@ -22,6 +26,9 @@ from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.utils import DateRange, DownloadError
 
 from src.etl import youtube_shorts_ocr_etl as etl
+from src.etl.previous_file import ENDS_HERE
+from src.exceptions.base import error_text
+from src.exceptions.etl import ETLError
 from Tests.etl.clocks import madrid_clock, utc_clock
 
 FETCHED = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)  # the moment of the run in the tests of the stamps
@@ -379,3 +386,42 @@ def test_a_failed_run_leaves_its_error_line_in_the_common_log(monkeypatch, tmp_p
 
     assert etl.logger.name == "src.etl.youtube_shorts_ocr_etl"  # the module's own name: get_logger(__name__)
     assert ("src.etl.youtube_shorts_ocr_etl", "ERROR", FAILED_LINE) in lines
+
+
+def _what_the_decoder_says(text: str) -> str:
+    """What the decoder of JSON says of ``text``, which is not JSON: a local message, the one the line quotes."""
+    with pytest.raises(json.JSONDecodeError) as caught:
+        json.loads(text)
+    return str(caught.value)
+
+
+def test_a_previous_file_that_cannot_be_read_whole_ends_the_run_before_the_channel_is_asked(monkeypatch, tmp_path, caplog):
+    """The file of the run before keeps the shorts the tab no longer lists. Until 2026-12-09 one that could not be read was
+    replaced by what this run read, and every older short was lost with exit 0 (T-496). The run ends here: the channel is
+    not asked, nothing is written, and one line says how the file could not be read."""
+    _fake(monkeypatch, tmp_path, PLAYLIST)
+    previous = _with_previous_file(tmp_path)
+    held = json.dumps(PREVIOUS, indent=2).encode()[:-12]  # cut where a run died while writing
+    previous.write_bytes(held)
+    before = _files(tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger=etl.logger.name), pytest.raises(ETLError) as caught:
+        etl.main(_args())
+
+    reason = f"The file of the run before could not be read whole (JSONDecodeError: {_what_the_decoder_says(held.decode())}): {ENDS_HERE}"
+    assert error_text(caught.value) == f"ETLError: {reason}"
+    assert _error_lines(caplog) == [reason]
+    assert previous.read_bytes() == held
+    assert _files(tmp_path) == before
+    assert _FakeYoutubeDL.calls == []  # the channel was not asked
+
+
+def test_a_first_run_with_no_previous_file_saves_what_it_reads(monkeypatch, tmp_path):
+    """No file of a run before is the first run, not an error: what the tab lists is saved, and the tab is asked once."""
+    _fake(monkeypatch, tmp_path, PLAYLIST)
+
+    etl.main(_args())
+
+    saved = json.loads((tmp_path / OUTPUT).read_text(encoding="utf-8"))
+    assert [video["id"] for video in saved] == ["fresh", "new"]
+    assert _FakeYoutubeDL.calls == [(etl.TARGET_CHANNEL_URL, False)]

@@ -213,6 +213,21 @@ Never catch a request error and return an empty list: the orchestrator
 prints `SUCCESS` and the source goes stale unseen. Test the refusal too (a
 failed request ends non-zero and writes nothing).
 
+**Read the file of the run before whole.** A run that merges what it reads
+into the file of the run before, or keeps from that file what the source
+does not give again (a first sighting, a record no longer listed, the rows
+of a registry that gave none), reads it through `read_previous()`
+(`src/etl/previous_file.py`): a file that is there and cannot be read whole
+ends the run with `ETLError` before anything is asked or written. Never
+answer an empty value from a handler around that reading: the run writes
+the file again from what it read alone, and what only the file held is
+lost, with `SUCCESS`. A cache, which the source gives again, is not read
+through it. `Tests/unit/test_previous_file_readers.py` walks `src/etl` and
+`src/watchers` and fails on a reader that still takes a file as empty and
+is not on its list with its reason, and on a row whose reader is gone;
+`Tests/etl/test_unreadable_previous_file.py` holds a table with every
+strict reader and each way a file cannot be read — add a row for a new one.
+
 The `etl-pipeline` skill has the full procedure.
 
 ## New dashboard tab

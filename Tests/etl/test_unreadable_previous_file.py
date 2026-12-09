@@ -229,6 +229,18 @@ def selfhosted(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     return Reader("selfhosted", lambda: module.keep_missing_feeds([], {"A feed": "down"}), latest, module.logger.name, "list of entries", "list", "dict", {}, None)
 
 
+# --- the shorts of a channel: the file keeps the ones the tab no longer lists ---#
+
+
+def youtube_shorts(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """The shorts the tab no longer lists are kept from the file of the channel, which a plain module finds from the root: the reading takes no path, so
+    its folder is the module's own."""
+    module = importlib.import_module("src.etl.youtube_shorts_ocr_etl")
+    monkeypatch.setattr(module, "get_project_root", lambda: str(root))
+    path = Path(root, "data", "youtube", module.get_channel_name(module.TARGET_CHANNEL_URL), "youtube_videos.json")
+    return Reader("youtube-shorts", lambda: module.previous_videos(path), path, module.logger.name, "list of shorts", "list", "dict", {}, [])
+
+
 # --- the first sightings, the map of models and the records of a portal: every file here is written again by the same run ---#
 
 
@@ -291,6 +303,7 @@ BUILDERS: dict[str, Callable[..., Reader]] = {
     "package-registry": package_registry,
     "podcasts": podcasts,
     "selfhosted": selfhosted,
+    "youtube-shorts": youtube_shorts,
     "trendshift-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "trendshift-first-seen"),
     "skills-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "skills-first-seen"),
     "stl-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "stl-first-seen"),
