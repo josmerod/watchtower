@@ -204,6 +204,39 @@ def test_the_bundles_of_ggdeals_are_watched_once_their_file_is_on_disk(tmp_path)
         assert (seen["status"], "content_age_hours" in seen) == (status, False), written_hours
 
 
+def test_the_keyed_newsapi_and_replicate_outputs_are_watched_once_their_files_are_on_disk(tmp_path):
+    """T-407: the two NewsAPI ETLs and Replicate's trending write only with the key the user opted into, so "requires" leaves each
+    out of the assessment while its file is absent — as the keyed game trackers above. A news feed: a day without a write is
+    stale, a week dead; the NewsAPI items are dated by their own "published_at", and Replicate's file by its age alone, since
+    "fetched_at" is the clock of the run."""
+    paths = {
+        "newsapi": "raw/newsapi/newsapi_latest.json",
+        "newsapi_expanded": "newsapi_expanded/output/newsapi_latest.json",
+        "replicate_trending": "ai_platforms/replicate_trending_latest.json",
+    }
+    entries = {entry["path"]: entry for entry in SOURCE_FILES}
+    for key, path in paths.items():
+        entry = entries[path]
+        assert entry["key"] == key and entry["requires"] == path
+        assert (entry["warn_hours"], entry["critical_hours"]) == (26, 168)
+        assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"] == []  # no key yet: no file, no alarm
+
+    trending = entries[paths["replicate_trending"]]
+    _touch(tmp_path / trending["path"], 30, now=NOW)
+    seen = assess_freshness([trending], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert (seen["status"], seen["age_hours"]) == ("stale", 30.0) and "content_age_hours" not in seen  # by its file alone
+
+    for path in paths.values():
+        entry = entries[path]
+        if path == paths["replicate_trending"]:
+            assert "content_date" not in entry  # "fetched_at" is the clock of the run: the file alone is judged
+            continue
+        assert entry["content_date"] == "published_at"
+        _write_items(tmp_path / path, [_ago(1)], age_hours=1, field="published_at")
+        seen = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+        assert (seen["status"], seen["age_hours"], seen["content_age_hours"]) == ("fresh", 1.0, 1.0)
+
+
 def test_the_price_watch_is_registered_and_requires_the_products_list():
     entry = next(source for source in SOURCE_FILES if source["key"] == "price_watch")
     assert entry["path"] == "price_watch/price_watch_latest.json" and entry["requires"] == "price_watch/products.json"

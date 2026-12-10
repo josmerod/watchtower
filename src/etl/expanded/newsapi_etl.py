@@ -9,7 +9,6 @@ Version: 1.0.0
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 
@@ -20,6 +19,7 @@ from src.etl.base import BaseETL
 from src.exceptions.base import error_text
 from src.models.newsapi import NewsApiArticleModel, NewsApiMetricsModel
 from src.utils.datetime_utils import utc_now
+from src.utils.file_system import write_json_whole
 from src.utils.logging import get_logger
 
 
@@ -105,7 +105,7 @@ class NewsApiETL(BaseETL[dict[str, Any], NewsApiArticleModel]):
             List of raw article dictionaries.
         """
         if not self.api_key:
-            self.logger.warning("No NewsAPI key configured. Returning empty data.")
+            self.logger.info("No NewsAPI key configured; skipping extraction.")
             return []
 
         self.logger.info(f"Starting extraction with {len(self.queries)} queries and {len(self.categories)} categories")
@@ -307,9 +307,15 @@ class NewsApiETL(BaseETL[dict[str, Any], NewsApiArticleModel]):
     def load(self, data: list[NewsApiArticleModel]) -> None:
         """Load articles to JSON storage.
 
+        Without the key nothing is written: the cycle never gains an empty placeholder file (T-407).
+
         Args:
             data: List of NewsApiArticleModel instances.
         """
+        if not self.api_key:
+            self.logger.info("No NewsAPI key configured; nothing written.")
+            return
+
         self.api_metrics.articles_loaded = len(data)
 
         # Convert to dicts
@@ -320,18 +326,15 @@ class NewsApiETL(BaseETL[dict[str, Any], NewsApiArticleModel]):
 
         # Save main file
         main_file = self.output_dir / f"newsapi_{timestamp}.json"
-        with main_file.open("w", encoding="utf-8") as f:
-            json.dump(articles_data, f, indent=2, ensure_ascii=False)
+        write_json_whole(main_file, articles_data)
 
         # Save latest file
         latest_file = self.output_dir / "newsapi_latest.json"
-        with latest_file.open("w", encoding="utf-8") as f:
-            json.dump(articles_data, f, indent=2, ensure_ascii=False)
+        write_json_whole(latest_file, articles_data)
 
         # Save metrics
         metrics_file = self.output_dir / "newsapi_metrics.json"
-        with metrics_file.open("w", encoding="utf-8") as f:
-            json.dump(self.api_metrics.model_dump(mode="json"), f, indent=2)
+        write_json_whole(metrics_file, self.api_metrics.model_dump(mode="json"))
 
         self.logger.info(f"Saved {len(data)} articles to {main_file.name}")
         self.logger.info(f"Saved latest to {latest_file.name}")
@@ -343,8 +346,14 @@ def main():
     logger = get_logger("src.etl.expanded.newsapi_etl")
     logger.info("Starting NewsAPI Expanded ETL")
 
+    api_key = getattr(get_settings().api, "news_api_key", None)
+    if not api_key:
+        # Like Replicate: the key is the user's opt-in, and a cycle without it gains no empty placeholder file (T-407)
+        logger.info("WATCHTOWER_API__NEWS_API_KEY not set; skipping NewsAPI Expanded ETL.")
+        return
+
     try:
-        etl = NewsApiETL()
+        etl = NewsApiETL(api_key=api_key)
         metrics = etl.run()
 
         logger.info("ETL completed successfully")

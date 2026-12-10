@@ -127,6 +127,19 @@ SOURCE_FILES: list[dict[str, Any]] = [
     {"key": "microsiervos", "label": "Microsiervos", "path": "microsiervos/output/microsiervos_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
     {"key": "spanish_tech", "label": "Spanish Tech (Xataka, Hipertextual, Genbeta)", "path": "news/spanish_tech_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published"},
     {"key": "tldr", "label": "tldr.tech (Tech/AI/Data)", "path": "tldr/tldr_news.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at"},
+    # NewsAPI.org (T-407): two ETLs write only with WATCHTOWER_API__NEWS_API_KEY, the key the user opted into, so "requires"
+    # leaves each out of the assessment while its file is absent, like the keyed game trackers above. Each writes only when a
+    # run brings articles, so the file's age says whether it wrote, and "published_at" is the date of its newest article.
+    {"key": "newsapi", "label": "NewsAPI.org", "path": "raw/newsapi/newsapi_latest.json", "warn_hours": 26, "critical_hours": 168, "content_date": "published_at", "requires": "raw/newsapi/newsapi_latest.json"},
+    {
+        "key": "newsapi_expanded",
+        "label": "NewsAPI (expanded)",
+        "path": "newsapi_expanded/output/newsapi_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "content_date": "published_at",
+        "requires": "newsapi_expanded/output/newsapi_latest.json",
+    },
     # Valencia local news (the News tab's Valencia local subtab and /api/v1/valencia-local, T-234). The ETL saves only when a run
     # brings entries, so the age of the file says whether it wrote. Its 38 items on 2026-12-01 (through the public API) had a
     # median gap of 2.5 h between them and a longest one of 74 h: the newest "published" is stale after five days without news
@@ -398,6 +411,17 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # the page was read (through the public API, its 100 models carried the minute of one run). No date of the platform itself
     # in the items, so no "content_date".
     {"key": "replicate", "label": "Replicate (modelos)", "path": "ai_platforms/replicate_explore_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # Replicate's trending models (T-407), next to the explore page above. The ETL writes only with REPLICATE_API_TOKEN
+    # ("requires": without the key no file, no alarm) and only when the collection brings models. Its items carry
+    # "fetched_at", the clock of the run, so the file alone is judged, like the explore page.
+    {
+        "key": "replicate_trending",
+        "label": "Replicate (tendencias)",
+        "path": "ai_platforms/replicate_trending_latest.json",
+        "warn_hours": 26,
+        "critical_hours": 168,
+        "requires": "ai_platforms/replicate_trending_latest.json",
+    },
     # Markets
     {"key": "coingecko", "label": "CoinGecko markets", "path": "markets/coingecko_latest.json", "warn_hours": 26, "critical_hours": 168},
     # Security. The KEV catalog and three news feeds in one envelope (T-050): a listing that fails is skipped and the others are saved,

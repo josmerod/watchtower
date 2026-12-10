@@ -22,7 +22,7 @@ local exceptions alone. It holds no address. ``local_quotes`` lists those, for t
 
 Not this guard's: ``news``, with its own guards (T-397). The base class, ``expanded/newsapi_etl.py`` and
 ``games/games_get_fanatical.py`` are walked like any other module: the stages of the first make the requests of most ETLs, the second
-is out of the cycle, and the third carries its key in the query string of its address.
+runs in the cycle since T-407 (it skips itself without its key), and the third carries its key in the query string of its address.
 """
 
 from pathlib import Path
@@ -94,7 +94,7 @@ def test_an_allowed_line_is_still_there_and_allowed_for_a_said_reason(key):
 
 def test_news_alone_is_not_walked():
     """``news`` has T-397 and its own guards. The base class and the NewsAPI ETL are walked: the stages of the first make the
-    requests of most ETLs, and the second is out of the cycle, so this guard and its own test are all that hold its lines. So is
+    requests of most ETLs, and the second runs in the cycle since T-407, its lines held by this guard and its own test. So is
     the Fanatical ETL, whose key travels in the query string of its address."""
     names = [s.relative(path) for path in MODULES]
 
