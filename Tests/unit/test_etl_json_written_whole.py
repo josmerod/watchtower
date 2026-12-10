@@ -90,7 +90,6 @@ WRITTEN_WHOLE = [
     "courses/udemy_spreadsheet_etl.py",
     "deals/lifetimo_etl.py",
     "expanded/github_analytics_etl.py",
-    "expanded/hashnode_etl.py",
     "expanded/kaggle_etl.py",
     "expanded/openalex_etl.py",
     "expanded/package_registry_etl.py",

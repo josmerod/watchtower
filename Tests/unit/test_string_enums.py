@@ -2,7 +2,8 @@
 
 Until T-304 the 30 classes were `(str, Enum)`, and ruff and mypy were configured for 3.10, so neither said that 3.11
 has `StrEnum`. A member prints its value now, in `str()` and in an f-string alike; before, it printed `Class.MEMBER`.
-Six went with the models nothing reached (T-309): 24 are left.
+Six went with the models nothing reached (T-309), `SkillLevel` with the user profile its engine consumed (T-507), and
+`HashnodePublicationType` with the Hashnode ETL the user retired (T-508): 22 are left.
 """
 
 import importlib
@@ -15,7 +16,6 @@ MODULES = [
     "src.config.models",
     "src.models.ai_research_model",
     "src.models.github_analytics",
-    "src.models.hashnode",
     "src.models.kaggle",
     "src.models.news",
     "src.models.openalex",
@@ -23,7 +23,6 @@ MODULES = [
     "src.models.price_watch",
     "src.models.spanish_public_aid",
     "src.models.stackexchange",
-    "src.models.user_profile_model",
 ]
 
 
@@ -38,8 +37,8 @@ def _string_enums() -> dict[type[Enum], str]:
     return found
 
 
-def test_the_modules_hold_the_twenty_four_string_enumerations():
-    assert len(_string_enums()) == 24
+def test_the_modules_hold_the_twenty_two_string_enumerations():
+    assert len(_string_enums()) == 22
 
 
 @pytest.mark.parametrize("cls", sorted(_string_enums(), key=lambda c: c.__name__))

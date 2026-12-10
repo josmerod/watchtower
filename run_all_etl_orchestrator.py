@@ -137,8 +137,8 @@ ETL_SCRIPTS = [
     "src/etl/spanish_public_aid/burjassot_ayudas_etl.py",  # Burjassot · BDNS organ L01460787
     # 4chan
     "src/etl/fourchan/fourchan_generals_etl.py",
-    # Expanded Phase 1. newsapi_etl.py and hashnode_etl.py are left out: neither
-    # produces data (no key; the GraphQL API needs a paid plan) and nothing reads them.
+    # Expanded Phase 1. newsapi_etl.py is left out: it produces no data (no key)
+    # and nothing reads it. hashnode_etl.py went with the same decision (T-508).
     "src/etl/expanded/github_analytics_etl.py",
     "src/etl/expanded/package_registry_etl.py",
     # Expanded Phase 2

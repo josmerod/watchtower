@@ -84,7 +84,7 @@ Todos los ETLs están registrados en `run_all_etl_orchestrator.py`.
 Extender `search_ids` con `spanish_tech`, `cloud_updates`, `valencia_local` — o mejor: generar los ids dinámicamente desde `tab_definitions` para que sea imposible volver a desincronizar. Añadir test que verifique `set(search_ids) == set(tab_search_ids)`.
 
 ### M2 — Revivir "Related Content" (fix N2)
-Renderizar un botón discreto 🔗 `related-btn` en cada fila (o al hacer click en el título con modifier). El callback ya existe y llama a `recommendations_manager.recommendation_engine.get_related_content(title, type)`. Añadir estado vacío elegante cuando no hay motor entrenado.
+Renderizar un botón discreto 🔗 `related-btn` en cada fila (o al hacer click en el título con modifier). Añadir estado vacío elegante cuando no hay motor entrenado.
 
 ### M3 — Corregir Microsiervos (fix N3)
 Alinear ETL y lector: o el ETL escribe además `data/news/microsiervos_latest.json` (consistente con el resto del tab) o el tab lee `data/microsiervos/output/microsiervos_latest.json` vía `data_loader`. Preferible lo segundo + entrada en `NEWS_SOURCES_CONFIG`.

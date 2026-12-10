@@ -1,20 +1,21 @@
-"""What five ETLs of the expanded sources say of an error (T-410, points 3 and 5).
+"""What four ETLs of the expanded sources say of an error (T-410, points 3 and 5).
 
-``github_analytics_etl``, ``hashnode_etl``, ``openalex_etl`` and ``package_registry_etl`` catch the error of every
+``github_analytics_etl``, ``openalex_etl`` and ``package_registry_etl`` catch the error of every
 platform, tag, concept or registry and go on: the run ends with what the other sources gave, and a line said of the
 error what ``str`` says. The message of a request error repeats the whole address that was asked for, a key in its
-query included. ``kaggle_etl`` lets a failed request fail its run. The five close ``main()`` with ``exc_info=True``,
+query included. ``kaggle_etl`` lets a failed request fail its run. The four close ``main()`` with ``exc_info=True``,
 and a traceback prints the message of every error of the chain.
 
 Each line says now what ``error_text`` says: the class of the error with its HTTP status, and its message when the
 error is a local one. The line that closes a failed run carries the frames of the error (``error_frames``) instead
 of a traceback, and the run fails as before.
 
-In the three ETLs that still go on, only a local error reaches the line of ``main()`` today: the request error of that
+In the two ETLs that still go on, only a local error reaches the line of ``main()`` today: the request error of that
 test is raised by a run of their own, to pin what the line says should one ever get there. ``openalex_etl`` went on
 too until T-501 (2026-12-09): a concept that fails ends its reading now, the base class fails the run before anything
 is written, and what is said of it is read in ``Tests/etl/test_openalex_etl.py`` with the fakes of that file. The line
-of ``kaggle_etl`` is read in ``Tests/etl/test_kaggle_etl.py``, at the end of its real flow.
+of ``kaggle_etl`` is read in ``Tests/etl/test_kaggle_etl.py``, at the end of its real flow. ``hashnode_etl``, the
+fourth of the five of the day, went with the user's retirement (T-508).
 
 Every address here is made up (``https://example.invalid/...``) and so is its key (``NOT-A-REAL-KEY``). No request
 leaves this file: the session of an ETL is replaced, or its class is, and the folders of an ETL go to the isolated
@@ -32,7 +33,6 @@ import pytest
 import requests
 
 from src.etl.expanded.github_analytics_etl import GithubAnalyticsETL
-from src.etl.expanded.hashnode_etl import HashnodeETL
 from src.etl.expanded.package_registry_etl import PackageRegistryETL
 from Tests.etl import etl_log_types_support as s
 
@@ -137,31 +137,6 @@ def test_github_analytics_says_of_a_platform_that_could_not_be_read_the_class_of
 
 
 @pytest.mark.parametrize("make_error, said, raised", [entry[1:] for entry in ENDS], ids=HOW)
-def test_hashnode_says_of_a_page_whose_request_failed_the_class_of_its_error_never_the_address(caplog: pytest.LogCaptureFixture, make_error: Callable[[], BaseException], said: str, raised: bool) -> None:
-    """The line of ``_fetch_posts_by_tag``: it ends the tag, the run goes on as before, and no record is written."""
-    etl = _asking_through(HashnodeETL(tags=["python"]), make_error, raised)
-
-    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
-        assert etl.extract() == []
-
-    assert len(etl._http_session.asked) == 1
-    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", f"GraphQL request failed for tag 'python': {said}", False)]
-    assert etl.metrics.errors_detail == []
-    _says_nothing_of_it(caplog.text)
-
-
-def test_hashnode_says_of_a_tag_that_ended_in_a_local_error_its_class_and_its_message(caplog: pytest.LogCaptureFixture) -> None:
-    """The line of ``extract``. A failed request never reaches it: the handler of the page ends the tag first. A limit that is not a number does."""
-    etl = HashnodeETL(tags=["python"], max_posts_per_tag=None)
-
-    with caplog.at_level(logging.WARNING, logger=etl.logger.name):
-        assert etl.extract() == []
-
-    assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", "Failed to fetch tag 'python': TypeError: '<' not supported between instances of 'int' and 'NoneType'", False)]
-    assert _records(etl) == [("Tag failed: python", "TypeError", {"tag": "python"})]
-
-
-@pytest.mark.parametrize("make_error, said, raised", [entry[1:] for entry in ENDS], ids=HOW)
 def test_package_registry_says_of_a_registry_that_could_not_be_read_the_class_of_its_error_never_the_address(
     caplog: pytest.LogCaptureFixture, make_error: Callable[[], BaseException], said: str, raised: bool
 ) -> None:
@@ -181,7 +156,6 @@ def test_package_registry_says_of_a_registry_that_could_not_be_read_the_class_of
 # names it with the path of its module (T-472), and the test reads that name off the module, as no test types it.
 RUNS = {
     "github_analytics_etl": ("GithubAnalyticsETL", None),
-    "hashnode_etl": ("HashnodeETL", None),
     "kaggle_etl": ("KaggleETL", "src.etl.expanded.kaggle_etl"),
     "openalex_etl": ("OpenAlexETL", None),
     "package_registry_etl": ("PackageRegistryETL", None),  # its path since T-469: main names it with the path of its module, as openalex_etl

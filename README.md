@@ -37,12 +37,12 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 -   **Education**: AWS Skill Builder, Coursera, DeepLearning.AI, GCP Skills Boost, Microsoft Applied Skills, Pluralsight, Udemy
 -   **Deals & E-commerce**: Epic free games (through Free To Keep), Lifetimo, Product Hunt, Gumroad, Audible releases, Humble Books, Viajeros Piratas; ABTorrents only with the RSS address of the account (`ABTORRENTS_RSS_URL`)
 -   **Security & Markets**: CISA KEV, security news, OSV advisories, CoinGecko crypto quotes
--   **Benchmarks & Open Source**: LLM leaderboards and model feeds, GitHub trending, releases and end-of-life dates for a self-hosted stack, open-source projects, package registries, Stack Exchange, Hashnode, Substack, Trendshift, 3D printing models (Printables, MakerWorld)
+-   **Benchmarks & Open Source**: LLM leaderboards and model feeds, GitHub trending, releases and end-of-life dates for a self-hosted stack, open-source projects, package registries, Stack Exchange, Substack, Trendshift, 3D printing models (Printables, MakerWorld)
 -   **Regional**: Spanish public aid from seven portals (BDNS calls and grants, GVA grants, València, Burjassot, Godella, LABORA), Valencia events, the cinema listings of València and local news
 
 ### Watchers
 -   Extensible `BaseWatcher` system for continuous monitoring
--   Four watchers today: `ArxivWatcher`, `MSAppliedSkillsWatcher`, `CoursesWatcher`, `DataFreshnessWatcher`
+-   Three watchers today: `ArxivWatcher`, `CoursesWatcher`, `DataFreshnessWatcher`
 -   JSON state persistence and event logging
 
 ### Dashboard (19 Tabs)
@@ -170,18 +170,7 @@ uv run python src/etl/news/news_get_ycombinator.py
 
 ### Watchers
 
-```bash
-# List the watchers the runner can launch (today: ms_applied_skills)
-uv run python src/watchers/run_watcher.py --list
-
-# Run a specific watcher once
-uv run python src/watchers/run_watcher.py ms_applied_skills --once
-
-# Run every registered watcher continuously
-uv run python src/watchers/run_watcher.py
-```
-
-`MSAppliedSkillsWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` each run once per invocation and are steps of the ETL cycle; `ArxivWatcher` is a component of the ArXiv ETL.
+`CoursesWatcher` and `DataFreshnessWatcher` each run once per invocation and are steps of the ETL cycle; `ArxivWatcher` is a component of the ArXiv ETL.
 
 ### Launcher
 
