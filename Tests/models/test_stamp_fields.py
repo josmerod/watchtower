@@ -53,13 +53,10 @@ OWN = [
     ("spanish_public_aid", "SpanishPublicAidModel", "scraping_timestamp"),
     ("spanish_public_aid", "AidStatisticsModel", "last_updated"),
     ("stackexchange", "StackExchangeQuestionModel", "scraped_at"),
-    ("user_profile_model", "UserProfile", "viewed_papers"),
-    ("user_profile_model", "UserProfile", "profile_created_at"),
-    ("user_profile_model", "UserProfile", "last_active_at"),
 ]
 
 # A field with one of these names is a stamp of ours wherever it is declared under ``src/models``.
-OUR_NAMES = {"scraped_at", "fetched_at", "parsed_at", "first_detected_at", "last_checked_at", "github_checked_at", "scraping_timestamp", "profile_created_at", "last_active_at"}
+OUR_NAMES = {"scraped_at", "fetched_at", "parsed_at", "first_detected_at", "last_checked_at", "github_checked_at", "scraping_timestamp"}
 
 
 def every_model() -> dict[str, type[BaseModel]]:
@@ -181,7 +178,7 @@ def test_the_default_of_a_stamp_is_the_clock_of_the_models(clock: str):
             default = default_factory()
         assert default == MOMENT, f"{module}.{name}.{field}"  # the wall clock of UTC, whatever the zone of the process
         assert written(the_model(module, name), field, default) == zoned_text(default)
-    assert with_default == 16, with_default
+    assert with_default == 14, with_default
 
 
 def a_value(field) -> object:
