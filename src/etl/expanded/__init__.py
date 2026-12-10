@@ -1,8 +1,6 @@
 """Expanded ETL implementations for Phase 1 sources.
 
 This package contains enhanced ETL implementations for:
-- NewsAPI.org (150K+ global news sources)
-- Hashnode (developer blogs via GraphQL)
 - GitHub Analytics platforms (Trendshift, Ossinsight, LibHunt)
 - Package registries (npm, PyPI, crates.io)
 

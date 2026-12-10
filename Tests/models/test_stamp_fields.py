@@ -42,7 +42,6 @@ OWN = [
     ("ecommerce", "TravelDealRawData", "fetched_at"),
     ("ecommerce", "LifetimeDeal", "last_checked_at"),
     ("github_analytics", "GithubRepoModel", "scraped_at"),
-    ("hashnode", "HashnodePostModel", "scraped_at"),
     ("kaggle", "KaggleDatasetModel", "scraped_at"),
     ("news", "NewsArticleModel", "scraped_at"),
     ("newsapi", "NewsApiArticleModel", "scraped_at"),
@@ -178,7 +177,7 @@ def test_the_default_of_a_stamp_is_the_clock_of_the_models(clock: str):
             default = default_factory()
         assert default == MOMENT, f"{module}.{name}.{field}"  # the wall clock of UTC, whatever the zone of the process
         assert written(the_model(module, name), field, default) == zoned_text(default)
-    assert with_default == 14, with_default
+    assert with_default == 13, with_default
 
 
 def a_value(field) -> object:

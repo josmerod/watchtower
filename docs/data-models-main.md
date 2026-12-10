@@ -120,7 +120,7 @@ Mixin for models that accept AI enrichment:
 
 ## Domain-Specific Models
 
-The 20 modules below `base.py` and what each one defines, read from the code on 2026-12-02, after the twenty classes nothing reached went (T-309) and the user profile went with the recommendation engine that consumed it (T-507). A class without a base in parentheses derives from `TimestampedModel`. The last column lists the modules under `src/` that import from it and, where they use only some of its names, those names.
+The 19 modules below `base.py` and what each one defines, read from the code on 2026-12-02, after the twenty classes nothing reached went (T-309), the user profile went with the recommendation engine that consumed it (T-507), and the Hashnode models went with their ETL (T-508). A class without a base in parentheses derives from `TimestampedModel`. The last column lists the modules under `src/` that import from it and, where they use only some of its names, those names.
 
 | Module | Classes | Imported by |
 | :-- | :-- | :-- |
@@ -131,7 +131,6 @@ The 20 modules below `base.py` and what each one defines, read from the code on 
 | `ecommerce.py` | Seven classes on `BaseModel`: `GumroadProduct` with `GumroadRawData`, `TravelDeal` with `TravelDealRawData`, `LifetimeDeal`, and `ShoppyProduct` with `ShoppyRawData` | `etl/goldigging/gumroad_scraper_etl.py`, `etl/goldigging/viajeros_piratas_etl.py`, `etl/deals/lifetimo_etl.py`; the two Shoppy classes by nothing |
 | `github.py` | `TrendshiftRepoModel(BaseModel)`; the type alias `TrendshiftPeriod` | `etl/github/trendshift_etl.py` |
 | `github_analytics.py` | `GithubRepoModel`, `GithubAnalyticsMetricsModel`; the enum `TrendDirection` | `etl/expanded/github_analytics_etl.py` |
-| `hashnode.py` | `HashnodePostModel`, `HashnodeMetricsModel`; the enum `HashnodePublicationType` | `etl/expanded/hashnode_etl.py` |
 | `kaggle.py` | `KaggleDatasetModel`, `KaggleMetricsModel` | `etl/expanded/kaggle_etl.py` |
 | `news.py` | `NewsArticleModel` (title, `HttpUrl` URL, publication date, source, category, language, status); the enums `ArticleStatus` and `ContentLanguage` | `etl/news/news_get_newsapi.py` (`NewsArticleModel` and `ContentLanguage` only) |
 | `newsapi.py` | `NewsApiArticleModel`, `NewsApiMetricsModel` | `etl/expanded/newsapi_etl.py` |

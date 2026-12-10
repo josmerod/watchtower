@@ -246,16 +246,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "return datetime.fromisoformat(date_str)",
     ): "SOURCE: the dates the site gives a repository, created_at, updated_at and pushed_at, as ISO 8601 texts with a Z; _parse_date() is called on the answer of the request alone, and no stamp of ours reaches the line.",
     (
-        "etl/expanded/hashnode_etl.py",
-        "fromisoformat",
-        'published_at = datetime.fromisoformat(raw["publishedAt"].replace("Z", "+00:00"))',
-    ): "SOURCE: the publication date of a post, publishedAt, which the GraphQL answer of the site gives as an ISO 8601 date-time with a Z; it is read in _transform_post() from that answer, and no stamp of ours reaches the line.",
-    (
-        "etl/expanded/hashnode_etl.py",
-        "fromisoformat",
-        'updated_at = datetime.fromisoformat(raw["updatedAt"].replace("Z", "+00:00"))',
-    ): "SOURCE: the date a post was last changed, updatedAt, which the GraphQL answer of the site gives as an ISO 8601 date-time with a Z; it is read in _transform_post() from that answer, and no stamp of ours reaches the line.",
-    (
         "etl/expanded/newsapi_etl.py",
         "fromisoformat",
         "published_at = datetime.fromisoformat(published_at_str)",

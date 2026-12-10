@@ -143,11 +143,14 @@ def test_dead_product_hunt_etl_is_gone() -> None:
 
 
 def test_scripts_that_produce_nothing_are_not_registered() -> None:
-    """NewsAPI answers nothing without a key and Hashnode's GraphQL API needs a paid plan since 2026-05-13; nothing reads either output (T-204).
+    """NewsAPI answers nothing without a key; nothing reads its output (T-204). Hashnode's GraphQL API needed a paid plan
+    since 2026-05-13, and the user retired its ETL and its models (T-508).
 
-    Relist one together with what makes it produce data and a consumer of it.
+    Relist NewsAPI together with what makes it produce data and a consumer of it.
     """
-    assert not {"src/etl/expanded/newsapi_etl.py", "src/etl/expanded/hashnode_etl.py"} & set(orch.ETL_SCRIPTS)
+    assert not {"src/etl/expanded/newsapi_etl.py"} & set(orch.ETL_SCRIPTS)
+    assert not (REPO_ROOT / "src/etl/expanded/hashnode_etl.py").exists()
+    assert not (REPO_ROOT / "src/models/hashnode.py").exists()
 
 
 def test_the_dead_game_feeds_are_gone_and_the_keyed_trackers_are_listed() -> None:
