@@ -62,7 +62,9 @@ DEAD_REASON = "dead: candidate for retirement"
 # ``run_all_etl_orchestrator.py``), and the digest of the week and its tab read what it writes. ``watchers/update_ms_skills.py`` was
 # the third of the list and is retired (PR of wave N8): it edited a list of known skills the watcher no longer has, and nothing named it.
 DEAD: dict[str, str] = {
-    "intelligence/ai_engines.py": "nothing outside docs/ names it (docs/data-models-main.md alone); its one quoted line, 50, quotes a local error and is no finding",
+    # ``intelligence/ai_engines.py`` was the second of the list and is alive since the ArXiv Research tab plugged
+    # ``AITrendDetector`` in (its lines are repaired and read like any other module's now). ``miners/crypto_sentiment_miner.py``
+    # was the first and is retired outright in wave S2 (T-373): nothing imports it and the cycle never ran it.
 }
 
 # Why a line of the public API that hands the exception to the client stays: the handler quotes a local error alone.
