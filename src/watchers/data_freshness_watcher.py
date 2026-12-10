@@ -266,6 +266,9 @@ SOURCE_FILES: list[dict[str, Any]] = [
     # alphaXiv's trending list (T-355): the ETL rewrites the file at every cycle and keeps the previous one when the
     # page no longer carries the list, so the file's age says how long the source has been unreadable.
     {"key": "alphaxiv_trending", "label": "alphaXiv trending papers", "path": "arxiv/alphaxiv_trending_latest.json", "warn_hours": 26, "critical_hours": 168},
+    # The keyed «Hot» feed of 30 days (T-356): without the key in the environment the ETL skips and writes nothing, so
+    # the row only ages; with it, a run that reads nothing keeps the previous file, and the file's age says so.
+    {"key": "alphaxiv_hot", "label": "alphaXiv hot papers", "path": "arxiv/alphaxiv_hot_latest.json", "warn_hours": 30, "critical_hours": 168},
     # The union of the fifteen Reddit feeds (the Reddit category entries are judged by their newest entry since T-213). The ETL rewrites
     # this file only when at least seven feeds answer, so its age says whether Reddit answers at all; and its newest post says whether
     # what answered is new: on healthy runs it was 9 min old (2026-08-27) and about an hour old (production, 2026-11-17, read through

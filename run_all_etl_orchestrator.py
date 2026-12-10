@@ -88,6 +88,7 @@ ETL_SCRIPTS = [
     "src/etl/arxiv/arxiv_etl.py",
     "src/etl/arxiv/hf_daily_papers_etl.py",  # HF trending papers — PWC successor (old ETL deleted: API dead, 0 consumers)
     "src/etl/arxiv/alphaxiv_trending_etl.py",  # alphaXiv trending papers, keyless: the JSON-LD of its home page (T-355)
+    "src/etl/arxiv/alphaxiv_hot_etl.py",  # alphaXiv hot papers, keyed: the «Hot» feed of 30 days over its MCP API (T-356)
     # AI Platforms
     "src/etl/ai_platforms/replicate_models_etl.py",
     "src/etl/ai_platforms/replicate_explore_playwright_etl.py",

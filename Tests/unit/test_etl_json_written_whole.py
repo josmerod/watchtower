@@ -81,6 +81,7 @@ WRITTEN_WHOLE = [
     "analytics/trends_etl.py",
     "analytics/weekly_digest_etl.py",
     "arxiv/alphaxiv_trending_etl.py",
+    "arxiv/alphaxiv_hot_etl.py",
     "arxiv/arxiv_etl.py",
     "arxiv/hf_daily_papers_etl.py",
     "courses/aws_skill_builder_etl.py",
