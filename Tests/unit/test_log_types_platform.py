@@ -296,7 +296,7 @@ def test_the_reader_names_a_module_that_is_alive() -> None:
     above would fail on it. A reader that finds nothing anywhere holds nothing dead."""
     mentioned = _mentions("watchers/courses_watcher.py")
 
-    assert "run_all_etl_orchestrator.py:103" in mentioned
+    assert "run_all_etl_orchestrator.py:104" in mentioned
     assert not any(line.startswith(("Tests/", "docs/")) for line in mentioned)
 
 

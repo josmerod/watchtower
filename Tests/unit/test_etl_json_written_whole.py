@@ -21,8 +21,8 @@ Three lists name what is not a failure:
   that writes JSON has to choose: the helper, or a justified place in one of the other two lists.
 - ``WRITTEN_IN_PLACE``: the writes that stay in place on purpose, with the reason.
 
-Not this guard's, each with its own or with none yet: ``news`` (``Tests/unit/test_news_json_written_whole.py``), ``base.py``
-(``Tests/unit/test_base_json_written_whole.py``) and ``expanded/newsapi_etl.py`` (it waits for a decision of the user).
+Not this guard's, each with its own or with none yet: ``news`` (``Tests/unit/test_news_json_written_whole.py``) and
+``base.py`` (``Tests/unit/test_base_json_written_whole.py``).
 """
 
 import ast
@@ -35,8 +35,8 @@ import pytest
 CHECKOUT = Path(__file__).resolve().parents[2]
 ETL = CHECKOUT / "src" / "etl"
 
-# Not walked: news has its own guard, and these two have theirs or wait for the user.
-NOT_WALKED = {"base.py", "expanded/newsapi_etl.py"}
+# Not walked: news has its own guard, and the base class has its own.
+NOT_WALKED = {"base.py"}
 
 # The modules that wrote whole before the helper existed, by the function that writes onto a temporary file of its own.
 WHOLE_ALREADY = {
@@ -90,6 +90,7 @@ WRITTEN_WHOLE = [
     "courses/udemy_spreadsheet_etl.py",
     "deals/lifetimo_etl.py",
     "expanded/github_analytics_etl.py",
+    "expanded/newsapi_etl.py",  # in the cycle since T-407; its load() writes its three files through the helper
     "expanded/kaggle_etl.py",
     "expanded/openalex_etl.py",
     "expanded/package_registry_etl.py",
@@ -233,7 +234,7 @@ def _offenders(relative: str, tree: ast.AST, allowed: dict[str, set[str]] | None
 
 
 def _walked() -> list[Path]:
-    """Every module under ``src/etl`` but ``news``, the base class and the NewsAPI ETL."""
+    """Every module under ``src/etl`` but ``news`` and the base class."""
     return sorted(path for path in ETL.rglob("*.py") if "__pycache__" not in path.parts and "news" not in path.relative_to(ETL).parts[:-1] and path.relative_to(ETL).as_posix() not in NOT_WALKED)
 
 

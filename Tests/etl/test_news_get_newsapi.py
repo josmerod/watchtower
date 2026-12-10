@@ -337,6 +337,53 @@ def test_the_stamps_of_a_processed_article_name_utc_with_its_zone_whatever_the_c
     assert [article["published_at"] for article in processed] == [article["publishedAt"] for article in raw_articles]
 
 
+# --- T-407: the keyed module joins the cycle. Without the key it skips like Replicate does, and writes nothing ---
+
+def test_without_a_key_the_run_is_skipped_and_nothing_is_written(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
+    """Without WATCHTOWER_API__NEWS_API_KEY the module says so once and ends: no folder, no file — the cycle never gains an empty placeholder."""
+    class _NoKeyAPI:
+        news_api_key = None
+
+    class _NoKeySettings:
+        api = _NoKeyAPI()
+
+    monkeypatch.setattr(etl, "get_settings", lambda: _NoKeySettings())
+    monkeypatch.setattr(etl, "get_project_root", lambda: tmp_path)
+    saved: list[Any] = []
+    monkeypatch.setattr(etl, "save_data", lambda *args, **kwargs: saved.append(args))
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
+
+    etl.main()
+
+    assert saved == []
+    assert not (tmp_path / "data").exists()
+    lines = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.INFO]
+    assert "WATCHTOWER_API__NEWS_API_KEY not set; skipping NewsAPI ETL." in lines
+
+
+def test_with_a_key_the_run_fetches_transforms_and_saves(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """With the key set the module fetches, transforms and saves under data/raw/newsapi/ as it always did: the key is the only switch."""
+    made_up = "a key for the tests"  # invented for the fakes: no request leaves the test
+
+    class _KeyAPI:
+        news_api_key = made_up
+
+    class _KeySettings:
+        api = _KeyAPI()
+
+    monkeypatch.setattr(etl, "get_settings", lambda: _KeySettings())
+    monkeypatch.setattr(etl, "get_project_root", lambda: tmp_path)
+    monkeypatch.setattr(etl, "create_session", lambda: _Session(_Response(SAMPLE_NEWSAPI_RESPONSE)))
+
+    etl.main()
+
+    latest = tmp_path / "data" / "raw" / "newsapi" / "newsapi_latest.json"
+    articles = json.loads(latest.read_text(encoding="utf-8"))
+    assert [article["title"] for article in articles] == ["Test Article 1", "Test Article 2"]
+    assert {article["platform"] for article in articles} == {"newsapi"}
+    assert {article["published_at"] for article in articles} == {"2023-10-26T10:00:00Z", "2023-10-26T11:00:00Z"}
+
+
 if __name__ == "__main__":
     print(f"Running test script: {os.path.basename(__file__)}")
     # This basic try-except is for the overall script execution

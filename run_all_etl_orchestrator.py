@@ -49,6 +49,7 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_lemmy.py",  # Lemmy !selfhosted+!homelab merged feed — Radar "🍋 Lemmy" (T-082)
     "src/etl/news/news_get_producthunt_radar.py",  # PH keyless front-page Atom — Radar "🚀 Product Hunt" (T-082)
     "src/etl/news/news_get_azure_blog.py",  # Azure blog feed — Radar "☁️ Azure Blog" (T-082)
+    "src/etl/news/news_get_newsapi.py",  # NewsAPI.org, keyed (WATCHTOWER_API__NEWS_API_KEY): skips with one line without it — News tab (T-407)
     "src/etl/analytics/trends_etl.py",  # Cross-source trend analysis — feeds 🔥 badges (News/ArXiv). Local files only; must run after news ETLs
     "src/etl/analytics/weekly_digest_etl.py",  # Weekly digest (T-054) — compiles trends/radar/markets/watchers into data/insights/. Local files only; feeds 📅 Digest tab
     # data_freshness_watcher.py moved out of the pool (T-111): it flags sources
@@ -137,9 +138,12 @@ ETL_SCRIPTS = [
     "src/etl/spanish_public_aid/burjassot_ayudas_etl.py",  # Burjassot · BDNS organ L01460787
     # 4chan
     "src/etl/fourchan/fourchan_generals_etl.py",
-    # Expanded Phase 1. newsapi_etl.py is left out: it produces no data (no key)
-    # and nothing reads it. hashnode_etl.py went with the same decision (T-508).
+    # Expanded Phase 1. hashnode_etl.py was retired (T-508): its GraphQL API needs a paid
+    # plan since 2026-05-13 and nothing reads it. newsapi_etl.py joined the cycle
+    # (T-407): without WATCHTOWER_API__NEWS_API_KEY it skips with one line, and
+    # with it the run writes data/newsapi_expanded/output/ for the freshness watcher.
     "src/etl/expanded/github_analytics_etl.py",
+    "src/etl/expanded/newsapi_etl.py",  # keyed (WATCHTOWER_API__NEWS_API_KEY): skips with one line without it (T-407)
     "src/etl/expanded/package_registry_etl.py",
     # Expanded Phase 2
     "src/etl/expanded/stackexchange_etl.py",

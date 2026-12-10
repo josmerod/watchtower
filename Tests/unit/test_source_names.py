@@ -70,6 +70,7 @@ READERS = {
     "microsiervos": "etl/news/microsiervos_etl.py",
     "spanish_tech": "etl/news/news_get_spanish_tech.py",
     "tldr": "etl/news/news_get_tldr.py",
+    "newsapi": "etl/news/news_get_newsapi.py",
     "cloud_updates": "etl/news/news_get_cloud_updates.py",
     "valencia_local": "etl/news/news_get_valencia_local.py",
 }
@@ -181,6 +182,7 @@ COMPUTED = {
     "etl/news/news_get_genai_medium.py": "the domain of the publication, read off the link of the entry",
     "etl/news/news_get_medium.py": "the domain of the publication, read off the link of the entry",
     "etl/news/news_get_ycombinator.py": "the domain of the page the story links to",
+    "etl/news/news_get_newsapi.py": "the name of the article's outlet, which the answer of the API names for each entry",
     "etl/goldigging/goldigging_scavenging_etl.py": "the key of a listing of scavenging.json, which the test reads next to the module",
     "etl/news/news_get_gooddevs.py": "the host of the feed, read off its address",
     "etl/news/news_get_selfhosted.py": "the source of a feed of RSS_FEEDS, whose literals the test reads as well",

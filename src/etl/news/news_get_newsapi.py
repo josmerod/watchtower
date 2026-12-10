@@ -202,6 +202,8 @@ def process_articles(articles: list[NewsArticleModel]) -> list[dict[str, Any]]:
         article_dict = article_model.model_dump(mode="json")  # Ensures datetime is ISO string
         article_dict["platform"] = "newsapi"
         article_dict["data_source"] = "NewsAPI.org"
+        # The outlet of the article, which the answer of the API names for each entry (T-407): what the News tab's source column shows
+        article_dict["source"] = article_dict.get("source_name") or "NewsAPI.org"
         article_dict["fetched_at"] = current_time_iso
         # Ensure tags are simple list of strings for easier CSV/JSON handling if they exist
         if "tags" in article_dict and isinstance(article_dict["tags"], list):
@@ -283,22 +285,16 @@ def save_data(data: list[dict[str, Any]], output_dir: str, source_name: str = "n
 def main():
     logger.info("Starting NewsAPI ETL process")
 
-    project_root = get_project_root()
-    output_dir = os.path.join(project_root, "data", "raw", "newsapi")  # Adjusted path to include "raw"
-    ensure_directories([output_dir])  # Ensure base output directory exists
-
     settings = get_settings()
     api_key = settings.api.news_api_key
     if not api_key:
-        logger.warning(
-            "NewsAPI key not found in settings (checked WATCHTOWER_API__NEWS_API_KEY). NewsAPI data collection will be skipped. To enable NewsAPI: set WATCHTOWER_API__NEWS_API_KEY in your .env file or environment variables."
-        )
-        # Create empty output files to maintain consistency in data structure
-        empty_data = []
-        file_paths = save_data(empty_data, output_dir, source_name="newsapi_no_key")
-        logger.info(f"Created empty NewsAPI output files (no API key): {file_paths}")
-        logger.info("NewsAPI ETL completed (skipped due to missing API key)")
+        # Like Replicate: the key is the user's opt-in, and a cycle without it gains no empty placeholder file (T-407)
+        logger.info("WATCHTOWER_API__NEWS_API_KEY not set; skipping NewsAPI ETL.")
         return
+
+    project_root = get_project_root()
+    output_dir = os.path.join(project_root, "data", "raw", "newsapi")  # Adjusted path to include "raw"
+    ensure_directories([output_dir])  # Ensure base output directory exists
 
     session = create_session()
 
