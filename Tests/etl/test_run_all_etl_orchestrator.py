@@ -128,6 +128,14 @@ def test_the_ms_skills_watcher_is_not_listed() -> None:
     assert "src/watchers/ms_skills_watcher.py" not in orch.ETL_SCRIPTS
 
 
+def test_the_adhd_locations_maqueta_is_not_listed() -> None:
+    """adhd_friendly_locations_etl.py is a maqueta: su salida nadie la lee (T-360). It spent a cycle writing files under
+    ``data/adhd_friendly_locations/`` that no tab, no endpoint and no watcher reads. The module stays on disk, out of the
+    cycle like every other collector nothing reads yet; relist it together with the consumer of its output.
+    """
+    assert "src/etl/neurodivergent/adhd_friendly_locations_etl.py" not in orch.ETL_SCRIPTS
+
+
 def test_dead_product_hunt_etl_is_gone() -> None:
     """The GraphQL-with-token ETL answered "No products fetched" every cycle (no token) and its RSS fallback read an Atom feed as RSS (T-132).
 
