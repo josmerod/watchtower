@@ -63,7 +63,6 @@ DEAD_REASON = "dead: candidate for retirement"
 # the third of the list and is retired (PR of wave N8): it edited a list of known skills the watcher no longer has, and nothing named it.
 DEAD: dict[str, str] = {
     "intelligence/ai_engines.py": "nothing outside docs/ names it (docs/data-models-main.md alone); its one quoted line, 50, quotes a local error and is no finding",
-    "miners/crypto_sentiment_miner.py": "out of the cycle since PR #107 and nothing imports it; CODEBASE_SUMMARY.md:34 names it, and Tests/etl/test_run_all_etl_orchestrator.py holds that it is not in ETL_SCRIPTS",
 }
 
 # Why a line of the public API that hands the exception to the client stays: the handler quotes a local error alone.
@@ -72,8 +71,6 @@ PUBLIC_LOCAL = "reads local files alone, makes no request and builds no model ou
 # What stays, by module, by the function that holds the line and by the start of its message, with the reason. A line that no longer
 # fails, or that moved or changed its message, fails the second test: the list cannot rot.
 ALLOWED: dict[tuple[str, str, str], str] = {
-    ("miners/crypto_sentiment_miner.py", "mine_reddit_sentiment", "f'Error fetching Reddit data for r/{subreddit}: {e}'"): f"{DEAD_REASON}: {DEAD['miners/crypto_sentiment_miner.py']}",
-    ("miners/crypto_sentiment_miner.py", "main", "f'Error in cryptocurrency sentiment mining: {e}'"): f"{DEAD_REASON}: {DEAD['miners/crypto_sentiment_miner.py']}",
     # ``/benchmarks`` reads local files alone and builds no model: the reader answers an empty list when a file cannot be read, and
     # the one error its handler can meet is a record that is not an object, a ``TypeError`` whose message is a type name. The nine
     # routes next to it build ``UnifiedItem`` records out of the files and say ``error_text`` (T-479).
@@ -260,7 +257,7 @@ def test_the_seven_folders_alone_are_walked() -> None:
     assert sorted({folder for folder, _ in walked}) == sorted(FOLDERS)
     assert not {folder for folder, _ in walked} & OTHERS
     assert len(walked) == sum(1 for folder in FOLDERS for path in (SRC / folder).rglob("*.py") if "__pycache__" not in path.parts)
-    assert ("api", "api/routers.py") in walked and ("watchers", "watchers/ms_skills_watcher.py") in walked and ("miners", "miners/__init__.py") in walked
+    assert ("api", "api/routers.py") in walked and ("watchers", "watchers/courses_watcher.py") in walked and ("miners", "miners/__init__.py") in walked
 
 
 # --- The dead modules ---

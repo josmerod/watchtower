@@ -19,7 +19,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | :-- | :-- |
 | `src/etl/` | 26 domain packages; 123 of their scripts are in the ETL cycle. Shared modules: `base.py` (`BaseETL`), `circuit_breaker.py`, `proxy_manager.py` |
 | `src/models/` | 23 Pydantic modules; the bases (`TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`) are in `base.py` |
-| `src/watchers/` | `base_watcher.py` (`BaseWatcher`), four watchers, the `run_watcher.py` runner |
+| `src/watchers/` | `base_watcher.py` (`BaseWatcher`), three watchers |
 | `src/web/dashboard/` | `app.py` (layout and tab registry), `components/` (22 tab modules and shared helpers), `assets/` (CSS and JS) |
 | `src/api/` | `main.py` (app, CORS, health), `routers.py`, `public.py`, `search.py`, `models.py`, `export_openapi.py` |
 | `src/config/` | `settings.py` (`Settings`, `get_settings()`), `models.py` (per-component config classes) |
@@ -31,7 +31,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `src/exceptions/` | `WatchtowerError` and the ETL, scraping and watcher errors |
 | `src/utils/` | `file_system.py` (`get_project_root()`), logging, retry, snapshot retention, backup helpers |
 | `src/constants/` | `etl.py`, constants shared by many ETLs |
-| `src/miners/` | `crypto_sentiment_miner.py` (out of the ETL cycle since PR #107; no reader — board T-373); the vendored `udemy-universal/` subproject was removed on 2026-12-02 |
+| `src/miners/` | `__init__.py` alone since `crypto_sentiment_miner.py` was retired with the board's T-373 decision (2026-12-10); the vendored `udemy-universal/` subproject was removed on 2026-12-02 |
 | `src/launcher/` | The launcher (`uv run python src/launcher/cli.py`) and its health monitor; used by the files in `services/`. Its ETL step imports `ETL_SCRIPTS` from `run_all_etl_orchestrator.py` at each cycle |
 
 ## Entry points
@@ -41,7 +41,6 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `uv run python run_watchtower_dashboard.py` | Starts the dashboard on port 7780. The port comes from `WATCHTOWER_DASHBOARD_PORT`; there are no command-line flags |
 | `uv run uvicorn src.api.main:app --port 45714` | Starts the API: 21 GET routes, 20 under `/api/v1` plus `/health` |
 | `./run_all_etl.sh` | Runs `run_all_etl_orchestrator.py --workers 5` |
-| `uv run python src/watchers/run_watcher.py` | Watcher runner (`--list`, `--once`); today it can only launch `ms_applied_skills` |
 | `uv run python src/launcher/cli.py dev` | Starts the launcher on a developer machine: the dashboard and the ETL cycle (`ETL_SCRIPTS`, five at a time) in one process tree. Also `prod`, `etl`, `dashboard`, `podman-prod`, `podman-stop`, `service`, `status` |
 | `uv run --with paramiko python deployment/deploy.py` | Deploys to the Unraid server |
 
@@ -50,7 +49,7 @@ The orchestrator runs the 124 entries of `ETL_SCRIPTS` (123 ETLs, 1 watcher), ea
 ## Contracts to build on
 
 - **ETL**: subclass `BaseETL[I, O]` and implement `extract()`, `transform()` and `load()`. `run()` is the template method and returns `ETLMetrics`. The base class brings the circuit breaker, proxy rotation, tenacity retries, checkpointing, deduplication and optional LLM enrichment. 35 of the 123 ETL scripts in the cycle use it (25 directly, 2 through `SimpleETL`, 8 through the `PortalAidETL` base of the public-aid portals); the other 88 are plain scripts.
-- **Watcher**: subclass `BaseWatcher` and implement `extract_value(html_content)` and `has_changed(old_value, new_value)`. State is written to `data/watchers/<name>/state.json` and events to `data/watchers/<name>/events/`. `MSAppliedSkillsWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` are entries of the ETL cycle, and `ArxivWatcher` is a component of the ArXiv ETL.
+- **Watcher**: subclass `BaseWatcher` and implement `extract_value(html_content)` and `has_changed(old_value, new_value)`. State is written to `data/watchers/<name>/state.json` and events to `data/watchers/<name>/events/`. `CoursesWatcher` and `DataFreshnessWatcher` are entries of the ETL cycle, and `ArxivWatcher` is a component of the ArXiv ETL.
 - **Dashboard tab**: one module under `components/` exposing a `render_*_tab()` function, registered in `_TAB_RENDERERS` in `app.py`; only the active tab is rendered. Callbacks follow the Single Callback Pattern: one callback per output component, with `prevent_initial_call=True`. 21 tabs are registered, out of 22 tab modules: the tab of `shortcuts_tab.py` is hidden, but `app.py` still calls `register_shortcuts_callbacks`.
 - **API**: three routers (`router`, `public_router`, `search_router`) mounted under `/api/v1`. GET only, with Pydantic response models.
 - **Settings**: `get_settings()` returns a cached pydantic-settings `Settings` that reads `.env` and `.env.local`. Nested variables are written `WATCHTOWER_<COMPONENT>__<SETTING>`.

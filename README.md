@@ -42,7 +42,7 @@ Watchtower is an integrated solution for automated data acquisition, processing,
 
 ### Watchers
 -   Extensible `BaseWatcher` system for continuous monitoring
--   Four watchers today: `ArxivWatcher`, `MSAppliedSkillsWatcher`, `CoursesWatcher`, `DataFreshnessWatcher`
+-   Three watchers today: `ArxivWatcher`, `CoursesWatcher`, `DataFreshnessWatcher`
 -   JSON state persistence and event logging
 
 ### Dashboard (19 Tabs)
@@ -170,18 +170,7 @@ uv run python src/etl/news/news_get_ycombinator.py
 
 ### Watchers
 
-```bash
-# List the watchers the runner can launch (today: ms_applied_skills)
-uv run python src/watchers/run_watcher.py --list
-
-# Run a specific watcher once
-uv run python src/watchers/run_watcher.py ms_applied_skills --once
-
-# Run every registered watcher continuously
-uv run python src/watchers/run_watcher.py
-```
-
-`MSAppliedSkillsWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` each run once per invocation and are steps of the ETL cycle; `ArxivWatcher` is a component of the ArXiv ETL.
+`CoursesWatcher` and `DataFreshnessWatcher` each run once per invocation and are steps of the ETL cycle; `ArxivWatcher` is a component of the ArXiv ETL.
 
 ### Launcher
 

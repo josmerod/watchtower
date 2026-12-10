@@ -7,7 +7,6 @@ The Watchers module provides a system for monitoring web pages for changes to sp
 ## Components
 
 - **BaseWatcher**: Abstract base class that defines the common structure for all watchers.
-- **MSAppliedSkillsWatcher**: A specific watcher implementation that monitors the number of Microsoft Applied Skills credentials.
 
 ## How It Works
 
@@ -37,21 +36,7 @@ Events are recorded as JSON files with the following structure:
 
 ## Running Watchers
 
-Watchers can be run from the command line using the `run_watcher.py` script or the `run_watcher.bat` batch file:
-
-```
-# Run all watchers continuously
-python src/watchers/run_watcher.py
-
-# Run a specific watcher once
-python src/watchers/run_watcher.py ms_applied_skills --once
-
-# Run a specific watcher with a custom interval (in seconds)
-python src/watchers/run_watcher.py ms_applied_skills --interval 1800
-
-# List available watchers
-python src/watchers/run_watcher.py --list
-```
+The watchers of the cycle are run by the orchestrator, each as one step of `ETL_SCRIPTS`; the retired manual runner (`run_watcher.py`) went with the Microsoft skills watcher it launched (T-373).
 
 ## Creating New Watchers
 
@@ -62,7 +47,7 @@ To create a new watcher:
    - `extract_value`: Extract the value to watch from the HTML content
    - `has_changed`: Determine if the value has changed enough to trigger an alarm
 3. Optionally override `trigger_alarm` to customize the alarm behavior
-4. Add the new watcher to `__init__.py` and `run_watcher.py`
+4. Add the new watcher to `__init__.py`
 
 Example implementation:
 

@@ -111,21 +111,25 @@ def test_rapidapi_mock_is_gone() -> None:
     assert not (REPO_ROOT / "src/models/rapidapi.py").exists()
 
 
-def test_the_simulated_sentiment_miner_is_not_listed() -> None:
+def test_the_simulated_sentiment_miner_is_gone() -> None:
     """crypto_sentiment_miner.py wrote three files every cycle from hard-coded demonstration posts stamped with the time of the
     run, and nothing read them; its one live source was Reddit's anonymous JSON, which answers nothing since 2026-11-17
-    (seen on 2026-12-05). The module stays until the user decides between deleting it and giving it real sources and a
-    consumer: relist it only with those.
+    (seen on 2026-12-05). The user chose to delete it (T-373): it is out of the tree, and its historical files under
+    ``data/crypto_sentiment/`` stay.
     """
     assert "src/miners/crypto_sentiment_miner.py" not in orch.ETL_SCRIPTS
+    assert not (REPO_ROOT / "src/miners/crypto_sentiment_miner.py").exists()
 
 
-def test_the_ms_skills_watcher_is_not_listed() -> None:
+def test_the_ms_skills_watcher_is_gone() -> None:
     """ms_skills_watcher.py spent 349.6 s of every cycle reading Microsoft Learn with a browser, printed its result as JSON into
     the log file of the script, which nothing reads, and always exited 0 (seen on 2026-12-05): no state, no event. The Learning
-    tab reads the file of ms_applied_skills_etl.py and courses_watcher.py watches it. The module stays for run_watcher.py.
+    tab reads the file of ms_applied_skills_etl.py and courses_watcher.py watches it. The user chose to delete it (T-373),
+    with ``run_watcher.py``, the manual runner whose only watcher it was.
     """
     assert "src/watchers/ms_skills_watcher.py" not in orch.ETL_SCRIPTS
+    assert not (REPO_ROOT / "src/watchers/ms_skills_watcher.py").exists()
+    assert not (REPO_ROOT / "src/watchers/run_watcher.py").exists()
 
 
 def test_dead_product_hunt_etl_is_gone() -> None:
