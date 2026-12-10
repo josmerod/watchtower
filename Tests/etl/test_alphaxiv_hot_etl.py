@@ -202,7 +202,7 @@ def test_an_entry_that_is_not_an_arxiv_paper_links_to_alphaxiv_itself():
 
 def test_without_a_key_it_skips_with_one_line_and_writes_nothing(monkeypatch, tmp_path, caplog):
     monkeypatch.delenv(axh.ENV_KEY, raising=False)
-    with caplog.at_level(logging.INFO, logger="src.etl.arxiv.alphaxiv_hot_etl"):
+    with caplog.at_level(logging.INFO, logger=axh.logger.name):
         axh.main()  # returns: the exit code stays 0
     lines = [record for record in caplog.records if record.levelno == logging.INFO]
     assert len(lines) == 1 and "not set" in lines[0].getMessage() and axh.ENV_KEY in lines[0].getMessage()
