@@ -1700,7 +1700,8 @@ def test_self_hosted_is_registered_by_the_feed_keys_its_etl_writes(tmp_path, mon
 
 
 def test_two_feeds_one_fresh_and_one_four_months_old_are_judged_by_the_worst_one(tmp_path, monkeypatch):
-    """The day of the row: the file an hour old, one feed answering, the other four months without news. Until 2026-12-07 the entry had no "content_date" and the file was fresh as often as it was written."""
+    """The day of the row: the file an hour old, one feed answering, the other four months without news. Until 2026-12-07 the entry had no
+    "content_date" and the file was fresh as often as it was written; since T-490 linuxserver.io carries thresholds of its own."""
     from src.etl.news import news_get_selfhosted as etl
 
     entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
@@ -1708,15 +1709,50 @@ def test_two_feeds_one_fresh_and_one_four_months_old_are_judged_by_the_worst_one
     _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [4 * 30 * 24]})
 
     record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("critical", 2880.0, 2880.0)  # the oldest of the two feeds decided, and the rule shows its age
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("critical", 2880.0, 2880.0)  # LS.io at its own four-month line (T-490), crossed
 
     _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [9 * 24]})
     record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("stale", 216.0, 216.0)  # a week without news in one feed, whatever the other says
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 216.0, 1.0)  # nine days without a release is on time for a feed that publishes 4-5 times a year (T-490)
 
     _self_hosted_file(monkeypatch, tmp_path, {first: [2, 5], second: [3]})
     record = _seen(entry, tmp_path)
     assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 3.0, 1.0)  # both on time: the file is an hour old
+
+
+def test_the_slow_feed_judges_itself_by_its_own_thresholds_and_not_its_sibling(tmp_path, monkeypatch):
+    """T-490: linuxserver.io publishes 4-5 times a year and dragged its source to critical all year. It judges itself by a month stale and
+    four months critical; selfh.st, the feed beside it in the same file, keeps the source's week and month; and every source that names
+    no feed of FEED_CONTENT_HOURS keeps the thresholds of its own entry."""
+    from src.etl.news import news_get_selfhosted as etl
+    from src.watchers.data_freshness_watcher import FEED_CONTENT_HOURS
+
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+    first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
+    assert first == "selfh.st" and second == "linuxserver.io"
+    assert FEED_CONTENT_HOURS["linuxserver.io"] == (720, 2880)  # a month stale, four months critical
+    assert "selfh.st" not in FEED_CONTENT_HOURS
+
+    _self_hosted_file(monkeypatch, tmp_path, {first: [200], second: [20 * 24]})  # selfh.st beyond its week, LS.io within its month
+    record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours")) == ("stale", 200.0)  # the sibling alone decides: twenty days are fresh for LS.io
+
+    _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [40 * 24]})
+    record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours")) == ("stale", 960.0)  # a month and a third without a release: LS.io stale, on its own line
+
+    _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [121 * 24]})
+    record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours")) == ("critical", 2904.0)  # past the four months: critical
+
+    # The defaults still hold for a source whose feeds the map does not name: a Cloud Updates feed silent for a month is critical, as before.
+    from src.etl.news import news_get_cloud_updates as cloud
+
+    feeds = list(cloud.FEEDS)
+    cloud_entry = {cloud_entry["key"]: cloud_entry for cloud_entry in SOURCE_FILES}["cloud_updates"]
+    _cloud_updates_file(monkeypatch, tmp_path, {feeds[0]: [2], feeds[1]: [4 * 30 * 24]})
+    record = _seen(cloud_entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours")) == ("critical", 2880.0)
 
 
 def test_what_a_feed_that_gives_nothing_kept_from_the_previous_file_dates_it(tmp_path, monkeypatch):

@@ -28,7 +28,9 @@ others. A feed that is missing from the file, or whose entries carry no
 readable date, is not a date: the watcher names it in a line, and the feeds
 that are dated decide. A file no entry of which carries a readable date is
 judged by its own age, as an entry without ``content_date`` is, and the
-watcher says so.
+watcher says so. A feed slower than the source it merged into assumes carries
+thresholds of its own (``FEED_CONTENT_HOURS``, T-490): it is judged by them,
+and the others by the source's.
 
 An entry with ``requires`` names a file under ``data/`` that decides whether the
 source exists at all (the price watch and the user's products list): while that
@@ -93,6 +95,8 @@ SOURCE_FILES: list[dict[str, Any]] = [
         "content_date": "published",
         "content_feed": "platform",
         "content_feeds": ["selfh.st", "linuxserver.io"],
+        # LS.io publishes 4-5 times a year and a week would keep it stale all year: it judges itself by its own
+        # pair in FEED_CONTENT_HOURS (T-490), a month stale and four months critical, and selfh.st by these.
     },
     # By its age alone: the Reddit ETL rewrites SelfHosted_latest.json only when r/SelfHosted's own feed gives posts, so the age of the
     # file is the time since that feed last answered, which is what the pulse is; its posts ("published") are minutes to an hour old
@@ -837,6 +841,14 @@ SOURCE_FILES: list[dict[str, Any]] = [
 CONTENT_WARN_HOURS = 168
 CONTENT_CRITICAL_HOURS = 720
 
+# A feed of a merged file can be slower than the source it merged into assumes. linuxserver.io, one of the two feeds of
+# Self-Hosted, publishes 4-5 times a year (T-490): on the source's common thresholds its newest entry is stale all year
+# and drags the whole source to critical. Each feed named here is judged by its own pair (warn, critical) instead of the
+# source's "content_warn_hours"/"content_critical_hours"; every other feed of every merged file keeps the source's.
+FEED_CONTENT_HOURS: dict[str, tuple[int, int]] = {
+    "linuxserver.io": (720, 2880),  # a month without a release is on time; four is the line
+}
+
 _LEVEL_RANK = {"fresh": 0, "stale": 1, "critical": 2}
 
 # A date that names a month and no day ("2026-11"): models.dev gives one for a model whose day it does not know.
@@ -936,11 +948,12 @@ def newest_feed_epochs(items: list[Any], field: str, feed_field: str) -> dict[st
     return of_each
 
 
-def _newest_content_epoch(path: Path, src: dict[str, Any]) -> float | None:
-    """The epoch the content of a file is judged by; ``None`` when its entries date nothing.
+def _newest_content_epoch(path: Path, src: dict[str, Any], now: float) -> tuple[float, int, int] | None:
+    """The epoch a file's content is judged by, with the thresholds of that judgement; ``None`` when its entries date nothing.
 
     The newest entry dated ``src["content_date"]``. An entry with ``content_feed`` merges several feeds and is judged by its worst
-    one (T-439): the oldest of the dates of the feeds that are dated. What is not a date is said in a line: a feed of
+    one (T-439): each feed is levelled by its own pair — a feed of ``FEED_CONTENT_HOURS`` by that, every other by the source's
+    (T-490) — and the verdict of the worst one wins, with its age and its thresholds. What is not a date is said in a line: a feed of
     ``content_feeds`` that the file does not date, because it is missing from the file or because its entries carry no readable date;
     and a file no entry of which carries a readable date, which its own age then judges, as it judges a source without ``content_date``.
     """
@@ -950,7 +963,10 @@ def _newest_content_epoch(path: Path, src: dict[str, Any]) -> float | None:
     field = src["content_date"]
     feed_field = src.get("content_feed")
     if not feed_field:
-        return _newest_epoch(items, field)
+        newest = _newest_epoch(items, field)
+        if newest is None:
+            return None
+        return newest, src.get("content_warn_hours", CONTENT_WARN_HOURS), src.get("content_critical_hours", CONTENT_CRITICAL_HOURS)
     of_each = newest_feed_epochs(items, field, feed_field)
     if not of_each:
         logger.warning(f"Freshness of {src['label']}: no entry of {path.name} carries a readable '{field}'; the file's own date decides")
@@ -962,7 +978,15 @@ def _newest_content_epoch(path: Path, src: dict[str, Any]) -> float | None:
         # Each feed that dates nothing, and why: the file holds none of it, or what it holds of it carries no readable date (T-439)
         said = ", ".join(f"{feed} (missing from the file)" if feed not in present else f"{feed} (no readable '{field}')" for feed in undated)
         logger.warning(f"Freshness of {src['label']}: {len(undated)} of its {len(expected)} feeds dates nothing in {path.name}: {said}")
-    return min(of_each.values())
+    worst: tuple[int, float, float, int, int] | None = None  # rank of the verdict, age, epoch, warn, critical
+    for feed, epoch in of_each.items():
+        warn, critical = FEED_CONTENT_HOURS.get(feed, (src.get("content_warn_hours", CONTENT_WARN_HOURS), src.get("content_critical_hours", CONTENT_CRITICAL_HOURS)))
+        age = max(0.0, (now - epoch) / 3600)
+        rank = _LEVEL_RANK[_level(age, warn, critical)]
+        if worst is None or (rank, age) > worst[:2]:
+            worst = (rank, age, epoch, warn, critical)
+    assert worst is not None  # ``of_each`` is not empty here
+    return worst[2], worst[3], worst[4]
 
 
 def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir: Path | None = None, now: float | None = None) -> dict[str, Any]:
@@ -1005,11 +1029,12 @@ def assess_freshness(source_files: list[dict[str, Any]] | None = None, data_dir:
             file_age_hours = max(0.0, (now - path.stat().st_mtime) / 3600)
             record["age_hours"] = round(file_age_hours, 1)
             record["status"] = _level(file_age_hours, src["warn_hours"], src["critical_hours"])
-            newest = _newest_content_epoch(path, src) if src.get("content_date") else None
-            if newest is not None:
-                content_age_hours = max(0.0, (now - newest) / 3600)
+            content = _newest_content_epoch(path, src, now) if src.get("content_date") else None
+            if content is not None:
+                content_epoch, content_warn, content_critical = content
+                content_age_hours = max(0.0, (now - content_epoch) / 3600)
                 record["content_age_hours"] = round(content_age_hours, 1)
-                content_status = _level(content_age_hours, src.get("content_warn_hours", CONTENT_WARN_HOURS), src.get("content_critical_hours", CONTENT_CRITICAL_HOURS))
+                content_status = _level(content_age_hours, content_warn, content_critical)
                 if _LEVEL_RANK[content_status] > _LEVEL_RANK[record["status"]]:
                     # The alert rule built from this record reads age_hours: hand it the age that decided
                     record["status"] = content_status
