@@ -235,7 +235,7 @@ def selfhosted(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
 def youtube_shorts(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     """The shorts the tab no longer lists are kept from the file of the channel, which a plain module finds from the root: the reading takes no path, so
     its folder is the module's own."""
-    module = importlib.import_module("src.etl.youtube_shorts_ocr_etl")
+    module = importlib.import_module("src.etl.youtube_shorts_etl")
     monkeypatch.setattr(module, "get_project_root", lambda: str(root))
     path = Path(root, "data", "youtube", module.get_channel_name(module.TARGET_CHANNEL_URL), "youtube_videos.json")
     return Reader("youtube-shorts", lambda: module.previous_videos(path), path, module.logger.name, "list of shorts", "list", "dict", {}, [])

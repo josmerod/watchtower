@@ -93,7 +93,7 @@ ETL_SCRIPTS = [
     "src/etl/ai_platforms/replicate_explore_playwright_etl.py",
     "src/etl/ai_platforms/ollama_library_etl.py",  # T-075: newest ollama.com/library models — Radar "🦙 Ollama"
     # Youtube
-    "src/etl/youtube_shorts_ocr_etl.py",
+    "src/etl/youtube_shorts_etl.py",
     # Courses
     "src/etl/courses/udemy_spreadsheet_etl.py",
     "src/etl/courses/ms_applied_skills_etl.py",
