@@ -526,13 +526,13 @@ def _substack(root: Path, monkeypatch) -> whole.Saver:
     return whole.saver(etl.load, root / "data" / "substack")
 
 
-# --- youtube_shorts_ocr ---
+# --- youtube_shorts ---
 
 
 def _youtube_shorts(root: Path, monkeypatch) -> whole.Saver:
     """``main``: ``youtube_videos.json`` under ``data/youtube/<channel>/``, merged by id with the file of the run before; the same
     short twice gives the file of the run before. The channel is read through a fake that answers the records."""
-    module = _module("src.etl.youtube_shorts_ocr_etl")
+    module = _module("src.etl.youtube_shorts_etl")
     _under(root, module, monkeypatch)
 
     def run(records: list) -> None:
@@ -586,7 +586,7 @@ BUILDERS = {
     "security/security_feeds_etl.py::save_security_entries": _security_entries,
     "spanish_public_aid/_portal_base.py::load": _public_aid,
     "substack/substack_etl.py::load": _substack,
-    "youtube_shorts_ocr_etl.py::main": _youtube_shorts,
+    "youtube_shorts_etl.py::main": _youtube_shorts,
 }
 
 # The save steps that write a value ``json`` does not know through ``str``, as their dump in place did: they refuse nothing.

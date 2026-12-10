@@ -120,18 +120,16 @@ Mixin for models that accept AI enrichment:
 
 ## Domain-Specific Models
 
-The 21 modules below `base.py` and what each one defines, read from the code on 2026-12-02, after the twenty classes nothing reached went (T-309). A class without a base in parentheses derives from `TimestampedModel`. The last column lists the modules under `src/` that import from it and, where they use only some of its names, those names.
+The 19 modules below `base.py` and what each one defines, read from the code on 2026-12-02, after the twenty classes nothing reached went (T-309), the user profile went with the recommendation engine that consumed it (T-507), and the Hashnode models went with their ETL (T-508). A class without a base in parentheses derives from `TimestampedModel`. The last column lists the modules under `src/` that import from it and, where they use only some of its names, those names.
 
 | Module | Classes | Imported by |
 | :-- | :-- | :-- |
 | `adhd.py` | `ADHDPublication(BaseModel)`: a publication with its title, authors, dates, abstract, DOI, URL and source | `etl/adhd/adhd_publications_etl.py` |
-| `ai_research_model.py` | `AIResearchPaper`; the enums `ImplementationComplexity` and `ResearchDomain` | `intelligence/ai_engines.py`, `intelligence/recommendation_engine.py` |
 | `cinema.py` | `CinemaSession`: one screening, a film at a cinema on a day at a time; the helpers `session_key()`, `session_id()` and `sessions_key_of()` | `etl/cinema/cinema_sessions_etl.py` |
 | `course.py` | `CourseModel` and five subclasses, one per platform: `PluralsightCourseModel`, `MsAppliedSkillModel`, `AwsSkillBuilderModel`, `GcpSkillsBoostModel`, `LinkedInLearningCourseModel` | Five ETLs under `etl/courses/` and `etl/goldigging/goldigging_pluralsight_courses.py` |
 | `ecommerce.py` | Seven classes on `BaseModel`: `GumroadProduct` with `GumroadRawData`, `TravelDeal` with `TravelDealRawData`, `LifetimeDeal`, and `ShoppyProduct` with `ShoppyRawData` | `etl/goldigging/gumroad_scraper_etl.py`, `etl/goldigging/viajeros_piratas_etl.py`, `etl/deals/lifetimo_etl.py`; the two Shoppy classes by nothing |
 | `github.py` | `TrendshiftRepoModel(BaseModel)`; the type alias `TrendshiftPeriod` | `etl/github/trendshift_etl.py` |
 | `github_analytics.py` | `GithubRepoModel`, `GithubAnalyticsMetricsModel`; the enum `TrendDirection` | `etl/expanded/github_analytics_etl.py` |
-| `hashnode.py` | `HashnodePostModel`, `HashnodeMetricsModel`; the enum `HashnodePublicationType` | `etl/expanded/hashnode_etl.py` |
 | `kaggle.py` | `KaggleDatasetModel`, `KaggleMetricsModel` | `etl/expanded/kaggle_etl.py` |
 | `news.py` | `NewsArticleModel` (title, `HttpUrl` URL, publication date, source, category, language, status); the enums `ArticleStatus` and `ContentLanguage` | `etl/news/news_get_newsapi.py` (`NewsArticleModel` and `ContentLanguage` only) |
 | `newsapi.py` | `NewsApiArticleModel`, `NewsApiMetricsModel` | `etl/expanded/newsapi_etl.py` |
@@ -144,7 +142,6 @@ The 21 modules below `base.py` and what each one defines, read from the code on 
 | `spanish_public_aid.py` | `PortalAidModel(BaseModel)`: one call or grant exactly as a public portal publishes it. `SpanishPublicAidModel` with `RequirementModel`, `DocumentModel`, `ContactInfoModel`, `AmountModel`, `GeographicScopeModel`, `AidStatisticsModel` and `AidSearchFilter`. The enums `AidKind`, `AidTerritory`, `AidType`, `AidCategory`, `AidScope`, `AidStatus`, `BeneficiaryType` and `PaymentType`, and the constants `BDNS_ATTRIBUTION` and `BDNS_LEGAL_NOTICE_URL` | The eight modules under `etl/spanish_public_aid/`, `api/public.py` and `web/dashboard/components/spanish_public_aid_tab.py` (`PortalAidModel`, `AidKind`, `AidTerritory` and the two constants only) |
 | `stackexchange.py` | `StackExchangeQuestionModel`, `StackExchangeMetricsModel`; the enum `StackExchangeSite` | `etl/expanded/stackexchange_etl.py` |
 | `stl.py` | `StlModel(BaseModel)`: one printable model of a Printables or MakerWorld listing; the type aliases `StlSite` and `StlList` | `etl/stl/common.py`, `etl/stl/makerworld_etl.py`, `etl/stl/printables_etl.py` |
-| `user_profile_model.py` | `UserProfile` with `LearningGoal` and `ContentPreferences`; the enum `SkillLevel` | `intelligence/recommendation_engine.py` |
 
 Paths in the last column are relative to `src/`.
 

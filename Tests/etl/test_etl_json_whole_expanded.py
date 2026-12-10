@@ -1,4 +1,4 @@
-"""The JSON of the six ETLs of ``expanded`` is written whole: a dump that cannot be finished leaves the previous files as they were.
+"""The JSON of the five ETLs of ``expanded`` is written whole: a dump that cannot be finished leaves the previous files as they were.
 
 ``load`` writes three files under ``output/``: the dated copy, the ``_latest`` one the dashboard and the API read, and the metrics.
 Until now each was dumped straight onto its path, which empties it first. Fixtures only: ``load`` is called on an ETL built with
@@ -18,7 +18,6 @@ from Tests.etl import etl_json_whole_support as whole
 # The module, its class and the stem of its files: ``<stem>_<timestamp>.json``, ``<stem>_latest.json``, ``<stem>_metrics.json``.
 ETLS = {
     "github_analytics": ("src.etl.expanded.github_analytics_etl", "GithubAnalyticsETL", "github_analytics"),
-    "hashnode": ("src.etl.expanded.hashnode_etl", "HashnodeETL", "hashnode"),
     "kaggle": ("src.etl.expanded.kaggle_etl", "KaggleETL", "kaggle"),
     "openalex": ("src.etl.expanded.openalex_etl", "OpenAlexETL", "openalex"),
     "package_registry": ("src.etl.expanded.package_registry_etl", "PackageRegistryETL", "packages"),

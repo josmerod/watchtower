@@ -31,7 +31,7 @@ import run_all_etl_orchestrator as orch
 
 def test_every_registered_script_exists() -> None:
     """No dead entries: every path in ETL_SCRIPTS must exist on disk."""
-    assert len(orch.ETL_SCRIPTS) >= 95  # 98 after the RapidAPI mock went and two dead scripts were left out (T-204)
+    assert len(orch.ETL_SCRIPTS) >= 126  # 126 with the two keyed NewsAPI modules (T-407); was 124, and 98 after the RapidAPI mock went (T-204)
     missing = [s for s in orch.ETL_SCRIPTS if not (REPO_ROOT / s).exists()]
     assert missing == [], f"registered but missing on disk: {missing}"
 
@@ -111,21 +111,33 @@ def test_rapidapi_mock_is_gone() -> None:
     assert not (REPO_ROOT / "src/models/rapidapi.py").exists()
 
 
-def test_the_simulated_sentiment_miner_is_not_listed() -> None:
+def test_the_simulated_sentiment_miner_is_gone() -> None:
     """crypto_sentiment_miner.py wrote three files every cycle from hard-coded demonstration posts stamped with the time of the
     run, and nothing read them; its one live source was Reddit's anonymous JSON, which answers nothing since 2026-11-17
-    (seen on 2026-12-05). The module stays until the user decides between deleting it and giving it real sources and a
-    consumer: relist it only with those.
+    (seen on 2026-12-05). The user chose to delete it (T-373): it is out of the tree, and its historical files under
+    ``data/crypto_sentiment/`` stay.
     """
     assert "src/miners/crypto_sentiment_miner.py" not in orch.ETL_SCRIPTS
+    assert not (REPO_ROOT / "src/miners/crypto_sentiment_miner.py").exists()
 
 
-def test_the_ms_skills_watcher_is_not_listed() -> None:
+def test_the_ms_skills_watcher_is_gone() -> None:
     """ms_skills_watcher.py spent 349.6 s of every cycle reading Microsoft Learn with a browser, printed its result as JSON into
     the log file of the script, which nothing reads, and always exited 0 (seen on 2026-12-05): no state, no event. The Learning
-    tab reads the file of ms_applied_skills_etl.py and courses_watcher.py watches it. The module stays for run_watcher.py.
+    tab reads the file of ms_applied_skills_etl.py and courses_watcher.py watches it. The user chose to delete it (T-373),
+    with ``run_watcher.py``, the manual runner whose only watcher it was.
     """
     assert "src/watchers/ms_skills_watcher.py" not in orch.ETL_SCRIPTS
+    assert not (REPO_ROOT / "src/watchers/ms_skills_watcher.py").exists()
+    assert not (REPO_ROOT / "src/watchers/run_watcher.py").exists()
+
+
+def test_the_adhd_locations_maqueta_is_not_listed() -> None:
+    """adhd_friendly_locations_etl.py is a maqueta: su salida nadie la lee (T-360). It spent a cycle writing files under
+    ``data/adhd_friendly_locations/`` that no tab, no endpoint and no watcher reads. The module stays on disk, out of the
+    cycle like every other collector nothing reads yet; relist it together with the consumer of its output.
+    """
+    assert "src/etl/neurodivergent/adhd_friendly_locations_etl.py" not in orch.ETL_SCRIPTS
 
 
 def test_dead_product_hunt_etl_is_gone() -> None:
@@ -138,12 +150,32 @@ def test_dead_product_hunt_etl_is_gone() -> None:
     assert "src/etl/news/news_get_producthunt_radar.py" in orch.ETL_SCRIPTS
 
 
-def test_scripts_that_produce_nothing_are_not_registered() -> None:
-    """NewsAPI answers nothing without a key and Hashnode's GraphQL API needs a paid plan since 2026-05-13; nothing reads either output (T-204).
+NEWSAPI_SCRIPTS = {
+    "src/etl/news/news_get_newsapi.py": "raw/newsapi/newsapi_latest.json",
+    "src/etl/expanded/newsapi_etl.py": "newsapi_expanded/output/newsapi_latest.json",
+    "src/etl/ai_platforms/replicate_models_etl.py": "ai_platforms/replicate_trending_latest.json",
+}
 
-    Relist one together with what makes it produce data and a consumer of it.
+
+def test_the_keyed_scripts_are_listed_and_their_outputs_are_read() -> None:
+    """T-407: the two NewsAPI ETLs and Replicate's trending run in the cycle now that the user sets their keys.
+
+    Each skips itself with one line while its key is unset, and each output has its reader: the News tab shows the file of
+    news_get_newsapi.py, and the freshness watcher watches all three — each with "requires", so a keyless installation
+    never alarms. Hashnode's ETL and its models were retired in T-508 (its GraphQL API needed a paid plan since
+    2026-05-13 and nothing reads its output).
     """
-    assert not {"src/etl/expanded/newsapi_etl.py", "src/etl/expanded/hashnode_etl.py"} & set(orch.ETL_SCRIPTS)
+    from src.services.data_loader import NEWS_SOURCES_CONFIG
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    assert not (REPO_ROOT / "src/etl/expanded/hashnode_etl.py").exists()
+    assert not (REPO_ROOT / "src/models/hashnode.py").exists()
+    watched = {entry["path"]: entry for entry in SOURCE_FILES}
+    for script, path in NEWSAPI_SCRIPTS.items():
+        assert script in orch.ETL_SCRIPTS
+        assert watched[path]["requires"] == path  # no key, no file, no entry in the assessment
+    assert Path(NEWS_SOURCES_CONFIG["newsapi"]["path"]).as_posix().split("/data/")[-1] == "raw/newsapi/newsapi_latest.json"  # under the session's data root
+    assert any(entry["key"] == "newsapi" and entry["path"] == "raw/newsapi/newsapi_latest.json" and entry["content_date"] == "published_at" for entry in SOURCE_FILES)
 
 
 def test_the_dead_game_feeds_are_gone_and_the_keyed_trackers_are_listed() -> None:

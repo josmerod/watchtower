@@ -173,7 +173,6 @@ Pydantic-based models provide type safety and validation:
 
 #### Domain Models
 Each data domain has specialized models:
-- **AIResearchPaper** (`ai_research_model.py`): Research papers
 - **NewsArticleModel** (`news.py`): News articles with source attribution
 - **TrendshiftRepoModel** (`github.py`): Repositories of the Trendshift rankings
 - **SpanishPublicAidModel** (`spanish_public_aid.py`): Spanish public aid

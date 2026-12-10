@@ -18,6 +18,8 @@ from dash import Input, Output, State, html
 sys.path.append(str(Path(__file__).parent.parent.parent))
 
 from src.exceptions.base import error_text
+from src.intelligence.ai_engines import AITrendDetector
+from src.intelligence.llm_client import MockLLMClient, get_llm_client
 from src.services.data_loader import (
     ARXIV_SOURCES_CONFIG,
     get_sortable_date,
@@ -177,6 +179,15 @@ ARXIV_TAB_ID_PREFIX = "arxiv-tab-"
 ARXIV_SEARCH_ID = "arxiv-search"
 ARXIV_CONTENT_ID = "arxiv-category-results"
 ARXIV_SEARCH_DEBOUNCE_MS = 400  # the table of a category weighs several hundred KiB: wait for a pause
+
+# AI trend analysis (T-487): the in-memory detector of ``src/intelligence/ai_engines.py``, plugged in.
+# One click scores the newest papers of the open category; every paper costs an LLM call, so the
+# analysis stays behind the button, and without a key in ``.env`` the button says so, quietly.
+ARXIV_AI_BUTTON_ID = "arxiv-ai-analysis-btn"
+ARXIV_AI_OUTPUT_ID = "arxiv-ai-analysis-output"
+ARXIV_AI_ANALYSIS_LIMIT = 8
+ARXIV_AI_HINT = f"Puntúa los {ARXIV_AI_ANALYSIS_LIMIT} artículos más recientes de la categoría abierta con el detector de tendencias."
+ARXIV_AI_NO_KEY_LINE = "El análisis IA necesita una clave de LLM: pon WATCHTOWER_LLM__PROVIDER=openai y WATCHTOWER_LLM__OPENAI_API_KEY=<tu clave> en el archivo .env, y vuelve a pulsar."
 
 
 def _paper_hash(paper: dict) -> str:
@@ -406,6 +417,67 @@ def _arxiv_category_update(triggered_id, active_tab, search_term) -> tuple[Any, 
     return content, dash.no_update, dash.no_update
 
 
+def _score_text(score: float) -> str:
+    """A score with a comma decimal, the way the tab says its numbers («0,81»)."""
+    return f"{score:.2f}".replace(".", ",")
+
+
+def _arxiv_ai_analysis_card(source_key: str, results: list[dict[str, Any]]) -> dbc.Card:
+    """The card of one click on the analysis button: the scored papers, best first.
+
+    What the LLM declined to analyze keeps its heuristic score and says so; a
+    result without innovations, summary or reasoning renders its score alone.
+    """
+    rows: list[Any] = []
+    for result in results:
+        title: Any = html.A(result["title"], href=result.get("url"), target="_blank", className="text-decoration-none fw-bold") if result.get("url") else result["title"]
+        head: list[Any] = [title, html.Span(_score_text(result["score"]), className="ms-2 fw-bold")]
+        if result.get("complexity"):
+            head.append(dbc.Badge(f"Complejidad: {result['complexity']}", color="info", pill=True, className="ms-2"))
+        row: list[Any] = [html.Div(head, className="mb-1")]
+        if result.get("key_innovations"):
+            row.append(html.Div([dbc.Badge(f"✦ {innovation}", color="secondary", pill=True, className="me-1 fw-normal") for innovation in result["key_innovations"]], className="mb-1"))
+        if result.get("summary"):
+            row.append(html.P(result["summary"], className="mb-1", style={"fontSize": "0.85rem"}))
+        if result.get("reasoning"):
+            row.append(html.P(result["reasoning"], className="text-muted small mb-1"))
+        if not result.get("llm_analyzed"):
+            row.append(html.P("Puntuación heurística: el LLM no analizó este artículo.", className="text-muted small fst-italic mb-1"))
+        rows.append(html.Div(row, className="pb-2 mb-2 border-bottom"))
+    return dbc.Card(
+        [
+            dbc.CardHeader(f"🧠 Análisis IA de tendencias · {_category_name(source_key)}"),
+            dbc.CardBody(rows or [html.P("Sin análisis disponible.", className="text-muted small mb-0")]),
+        ],
+        color="dark",
+        outline=True,
+        className="mt-2",
+    )
+
+
+def _arxiv_ai_analysis_update(n_clicks, active_tab) -> Any:
+    """What the analysis button answers: the card of scored papers, or the quiet line that asks for the key.
+
+    Without an LLM key the client's factory answers its mock: the button then says what the ``.env``
+    needs, quietly — never an error card. Anything the detector raises comes out as the tab's error
+    line, through ``error_text``, which leads with the type and repeats no address (T-410).
+    """
+    if not n_clicks:
+        return dash.no_update
+    source_key = _arxiv_source_key(active_tab)
+    papers = sorted(get_all_arxiv_data().get(source_key, []), key=get_sortable_date, reverse=True)[:ARXIV_AI_ANALYSIS_LIMIT]
+    if not papers:
+        return dbc.Alert(f"Sin artículos que analizar en {_category_name(source_key)}.", color="info", className="mt-2")
+    if isinstance(get_llm_client(), MockLLMClient):
+        return html.P(ARXIV_AI_NO_KEY_LINE, className="text-muted small mt-2 mb-0")
+    try:
+        results = AITrendDetector().analyze_papers(papers, limit=ARXIV_AI_ANALYSIS_LIMIT)
+    except Exception as e:
+        logger.error(f"AI trend analysis failed for {source_key}: {error_text(e)}")
+        return dbc.Alert(f"Error en el análisis IA: {error_text(e)}", color="danger", className="mt-2")
+    return _arxiv_ai_analysis_card(source_key, results)
+
+
 def register_arxiv_callbacks(app):
     """Register the category controller, its clear button and the row expander."""
 
@@ -448,6 +520,17 @@ def register_arxiv_callbacks(app):
             return dash.no_update
         return bool(n_clicks % 2)
 
+    # AI trend analysis (T-487): the detector of ``src/intelligence`` scores the open category on demand.
+    @app.callback(
+        Output(ARXIV_AI_OUTPUT_ID, "children"),
+        Input(ARXIV_AI_BUTTON_ID, "n_clicks"),
+        State(ARXIV_TABS_ID, "active_tab"),
+        prevent_initial_call=True,
+    )
+    def run_arxiv_ai_analysis(n_clicks, active_tab):
+        """Score the open category's newest papers with the AI trend detector."""
+        return _arxiv_ai_analysis_update(n_clicks, active_tab)
+
 
 def _arxiv_source_keys() -> list[str]:
     """The categories, in the order of the bar: the one of ``ARXIV_SOURCES_CONFIG`` (the trending feeds first, then All)."""
@@ -485,6 +568,16 @@ def render_arxiv_research_tab():
                 ),
                 className="mt-3",
             ),
+            # The AI trend analysis stays behind its button: every paper it scores costs an LLM call
+            html.Div(
+                [
+                    dbc.Button("🧠 Análisis IA de tendencias", id=ARXIV_AI_BUTTON_ID, color="outline-info", size="sm"),
+                    html.Small(ARXIV_AI_HINT, className="text-muted ms-2"),
+                ],
+                className="mt-2 d-flex align-items-center flex-wrap",
+            ),
+            # One LLM call per paper: the spinner says the answer is on its way
+            dbc.Spinner(html.Div(id=ARXIV_AI_OUTPUT_ID), size="sm", color="secondary"),
             # The open category's table is rendered here, so opening the tab costs no extra request
             html.Div(id=ARXIV_CONTENT_ID, children=create_arxiv_category_tab_content(first)),
         ]

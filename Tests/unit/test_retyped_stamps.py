@@ -55,10 +55,11 @@ DATES = ("created_at", "updated_at")
 NOW = datetime(2026, 12, 6, 22, 43, 51)  # the clock, pinned where the inherited validator reads it
 THE_AUTO_SET = vars(TimestampedModel)[AUTO_SET].__func__  # the function of the base, as pydantic binds it
 
-# The models the rule found, all fixed since: the walk must still reach them, or it reads nothing.
-FIXED = {"src.models.package_registry.PackageModel", "src.models.github_analytics.GithubRepoModel", "src.models.hashnode.HashnodePostModel"}
+# The models the rule found, all fixed since: the walk must still reach them, or it reads nothing. The third, the post
+# of hashnode, went with its ETL (T-508).
+FIXED = {"src.models.package_registry.PackageModel", "src.models.github_analytics.GithubRepoModel"}
 
-# A model that breaks the rule and stays as it is, by ``module.Class``, with the reason. Empty: the three models the rule
+# A model that breaks the rule and stays as it is, by ``module.Class``, with the reason. Empty: the two models the rule
 # found were fixed.
 STILL_INHERITS: dict[str, str] = {}
 

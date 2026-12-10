@@ -49,6 +49,7 @@ ETL_SCRIPTS = [
     "src/etl/news/news_get_lemmy.py",  # Lemmy !selfhosted+!homelab merged feed — Radar "🍋 Lemmy" (T-082)
     "src/etl/news/news_get_producthunt_radar.py",  # PH keyless front-page Atom — Radar "🚀 Product Hunt" (T-082)
     "src/etl/news/news_get_azure_blog.py",  # Azure blog feed — Radar "☁️ Azure Blog" (T-082)
+    "src/etl/news/news_get_newsapi.py",  # NewsAPI.org, keyed (WATCHTOWER_API__NEWS_API_KEY): skips with one line without it — News tab (T-407)
     "src/etl/analytics/trends_etl.py",  # Cross-source trend analysis — feeds 🔥 badges (News/ArXiv). Local files only; must run after news ETLs
     "src/etl/analytics/weekly_digest_etl.py",  # Weekly digest (T-054) — compiles trends/radar/markets/watchers into data/insights/. Local files only; feeds 📅 Digest tab
     # data_freshness_watcher.py moved out of the pool (T-111): it flags sources
@@ -88,12 +89,13 @@ ETL_SCRIPTS = [
     "src/etl/arxiv/arxiv_etl.py",
     "src/etl/arxiv/hf_daily_papers_etl.py",  # HF trending papers — PWC successor (old ETL deleted: API dead, 0 consumers)
     "src/etl/arxiv/alphaxiv_trending_etl.py",  # alphaXiv trending papers, keyless: the JSON-LD of its home page (T-355)
+    "src/etl/arxiv/alphaxiv_hot_etl.py",  # alphaXiv hot papers, keyed: the «Hot» feed of 30 days over its MCP API (T-356)
     # AI Platforms
     "src/etl/ai_platforms/replicate_models_etl.py",
     "src/etl/ai_platforms/replicate_explore_playwright_etl.py",
     "src/etl/ai_platforms/ollama_library_etl.py",  # T-075: newest ollama.com/library models — Radar "🦙 Ollama"
     # Youtube
-    "src/etl/youtube_shorts_ocr_etl.py",
+    "src/etl/youtube_shorts_etl.py",
     # Courses
     "src/etl/courses/udemy_spreadsheet_etl.py",
     "src/etl/courses/ms_applied_skills_etl.py",
@@ -108,7 +110,9 @@ ETL_SCRIPTS = [
     #  src/etl/security/security_feeds_etl.py, whose output feeds the Security tab)
     # ADHD & Neurodivergent
     "src/etl/adhd/adhd_publications_etl.py",
-    "src/etl/neurodivergent/adhd_friendly_locations_etl.py",
+    # neurodivergent/adhd_friendly_locations_etl.py left out of the cycle (T-360):
+    # maqueta — su salida nadie la lee. The module stays on disk, out of the cycle
+    # like every other collector nothing reads yet.
     # Games
     "src/etl/games/games_get_deals.py",
     "src/etl/games/games_get_humblebundles.py",
@@ -137,9 +141,12 @@ ETL_SCRIPTS = [
     "src/etl/spanish_public_aid/burjassot_ayudas_etl.py",  # Burjassot · BDNS organ L01460787
     # 4chan
     "src/etl/fourchan/fourchan_generals_etl.py",
-    # Expanded Phase 1. newsapi_etl.py and hashnode_etl.py are left out: neither
-    # produces data (no key; the GraphQL API needs a paid plan) and nothing reads them.
+    # Expanded Phase 1. hashnode_etl.py was retired (T-508): its GraphQL API needs a paid
+    # plan since 2026-05-13 and nothing reads it. newsapi_etl.py joined the cycle
+    # (T-407): without WATCHTOWER_API__NEWS_API_KEY it skips with one line, and
+    # with it the run writes data/newsapi_expanded/output/ for the freshness watcher.
     "src/etl/expanded/github_analytics_etl.py",
+    "src/etl/expanded/newsapi_etl.py",  # keyed (WATCHTOWER_API__NEWS_API_KEY): skips with one line without it (T-407)
     "src/etl/expanded/package_registry_etl.py",
     # Expanded Phase 2
     "src/etl/expanded/stackexchange_etl.py",

@@ -71,7 +71,7 @@ NAMED_IN_T388 = frozenset(
         "src/etl/skills_mcp/smithery_etl.py",
         "src/etl/stl/makerworld_etl.py",
         "src/etl/stl/printables_etl.py",
-        "src/etl/youtube_shorts_ocr_etl.py",
+        "src/etl/youtube_shorts_etl.py",
     }
 )
 
@@ -274,8 +274,8 @@ def test_the_six_scripts_that_named_their_logger_by_hand_name_their_own_path() -
 # logger named by hand inside ``main()`` or on ``self`` was invisible, and seventy-two modules named theirs with another
 # literal, most with the name of their class and eleven of them away from the module level. Every call is read here, at any
 # depth, and a literal that is not the dotted path of its module is named. ``PENDING`` holds what is left, each entry with the
-# one literal its module gives today. An entry leaves the table when its module takes its path. ``STAYS`` holds the two that are
-# never asked: the file of T-384, which is the user's, and the dead module of T-373.
+# one literal its module gives today. An entry leaves the table when its module takes its path. ``STAYS`` holds the one that is
+# never asked: the file of T-384, which is the user's. The dead module of T-373 is gone with its entry (2026-12-10).
 # :func:`table_errors` reads both against the tree, so that the table only shrinks: a module that names another literal and has
 # no entry for it; an entry whose module no longer names another literal, or is gone. ``PENDING`` is empty since T-469 named the
 # logger of the package registry by its path.
@@ -283,7 +283,6 @@ PENDING: dict[str, str] = {}
 
 STAYS: dict[str, str] = {
     "src/etl/news/news_get_gooddevs.py": "T-384: the file is the user's, and is never opened by hand",
-    "src/miners/crypto_sentiment_miner.py": "dead: out of the cycle, imported by no module; T-373 is the user's decision",
 }
 
 

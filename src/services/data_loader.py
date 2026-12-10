@@ -102,6 +102,12 @@ NEWS_SOURCES_CONFIG = {
         "path": get_data_path("tldr", "tldr_news.json"),
         "name": "tldr.tech (Tech/AI/Data)",
     },
+    # T-407: NewsAPI.org, the keyed ETL of the cycle. Without WATCHTOWER_API__NEWS_API_KEY no file is written and the
+    # source is empty; with the key the file lands where the freshness watcher watches it.
+    "newsapi": {
+        "path": get_data_path("raw", "newsapi", "newsapi_latest.json"),
+        "name": "NewsAPI.org",
+    },
 }
 
 ARXIV_SOURCES_CONFIG = {

@@ -2,11 +2,12 @@
 
 A script that has an entry point is run by its path, and there ``__name__`` is ``__main__``: in the common log its
 lines would carry no module, and two scripts would share one name. Such a script names its logger with its own dotted
-path (T-388, for the scripts of the cycle). Under ``src/watchers/`` three named it by hand: ``run_watcher.py``
-``WatcherRunner``, and the two scripts of the cycle ``CoursesWatcher`` and ``DataFreshnessWatcher``. Each takes its
-path now. These tests read the name off the logger of each module and off a record that one of its lines sends.
+path (T-388, for the scripts of the cycle). Under ``src/watchers/`` the two scripts of the cycle, ``CoursesWatcher``
+and ``DataFreshnessWatcher``, named it by hand; each takes its path now. These tests read the name off the logger of
+each module and off a record that one of its lines sends.
 
-A fourth, ``update_ms_skills.py``, named it ``MSSkillsUpdater`` and is not here: it is retired (T-479), and nothing ran it.
+``update_ms_skills.py``, ``run_watcher.py`` and the Microsoft skills watcher they ran are retired (T-479, T-373) and
+are not here.
 
 Nothing is read under the checkout's ``data/``: the files are under ``tmp_path``.
 """
@@ -20,14 +21,6 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-
-from src.watchers import run_watcher
-
-
-def _runner_line(tmp_path: Path) -> tuple[int, str]:
-    """A name no watcher has: ``get_watcher_instance`` answers None and says so at ERROR."""
-    assert run_watcher.get_watcher_instance("made-up") is None
-    return logging.ERROR, "Unknown watcher: made-up"
 
 
 def _courses_line(tmp_path: Path) -> tuple[int, str]:
@@ -51,7 +44,6 @@ def _freshness_line(tmp_path: Path) -> tuple[int, str]:
 
 # Each script: its dotted path, and a call of it that sends one line through the logger of the module.
 CASES: list[tuple[str, Callable[[Path], tuple[int, str]]]] = [
-    ("src.watchers.run_watcher", _runner_line),
     ("src.watchers.courses_watcher", _courses_line),
     ("src.watchers.data_freshness_watcher", _freshness_line),
 ]

@@ -5,7 +5,7 @@ It replaces the previous OCR-heavy implementation with a lightweight version tha
 only fetches titles, thumbnails, and metadata, as the dashboard does not use OCR data.
 
 Usage:
-    python src/etl/youtube_shorts_ocr_etl.py [--limit N]
+    python src/etl/youtube_shorts_etl.py [--limit N]
 
 Output:
     - JSON file: data/youtube/{channel_name}/youtube_videos.json
@@ -38,7 +38,7 @@ from src.utils.datetime_utils import utc_now, utc_stamp
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
 
-logger = get_logger("src.etl.youtube_shorts_ocr_etl")
+logger = get_logger("src.etl.youtube_shorts_etl")
 
 # Configuration
 # Default target channel (can be overridden or expanded in variables)
