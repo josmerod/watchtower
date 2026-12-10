@@ -1,11 +1,11 @@
-"""Under ``src/etl`` and ``src/watchers`` every reader that still takes a file as empty is on a list, with its reason (T-496).
+"""Under ``src`` every reader that still takes a file as empty is on a list, with its reason (T-496).
 
 A file of the run before that keeps what no run reads again (a first sighting, a record the source no longer lists, the
 rows of a registry that gave none) is read through ``read_previous``: one that cannot be read whole ends the run, and
 nothing is written over it. Until 2026-12-09 most of these readers answered an empty value instead, and the run wrote the
 file again from what it read alone.
 
-This file walks the two packages that own files under ``data/`` and finds every function that still does it: a ``try``
+This file walks every module of ``src`` and finds every function that still does it: a ``try``
 that reads a file, and an ``except`` that catches a read error, or everything, and does not raise. Each one is in
 ``ALLOWED`` with the reason it may: a cache, which the source gives again; an aggregator over the files of many sources;
 the file of another owner, which is never written here; the notes a run keeps about itself; a pacer of requests; a file
@@ -14,10 +14,12 @@ of the repository; or a question left to the user. A reader that is not on the l
 classes. A row whose reader is gone fails too.
 
 What the walk cannot see: a read made inside a helper the ``try`` calls, and a reader written without a ``try``. Those
-are read by hand at each wave. The readers elsewhere under ``src/`` (the dashboard, the services, the utils) are not
-walked: they were counted once, and what they hold is left for the user's review. Two of them write in place over the
-file they read, the saved items and the custom shortcuts, which are the user's own work; both read the file whole
-right before they write it, and change nothing when they cannot.
+are read by hand at each wave. Until 2026-12-09 the walk kept to ``src/etl`` and ``src/watchers``, the two packages that
+own files under ``data/``, and the readers elsewhere (the dashboard, the services, the utils) were counted once and left
+for the user's review; they are walked too now (T-505). The two in-place writers that count had found, the saved items
+and the custom shortcuts, were fixed whole since (T-504): each reads the file whole right before it writes, and changes
+nothing when it cannot. Their reads stay lenient so the page renders over a damaged file, and neither writes over the
+file it reads.
 
 The module of T-384 is skipped by name and never opened.
 """
@@ -31,7 +33,6 @@ from pathlib import Path
 import pytest
 
 CHECKOUT = Path(__file__).resolve().parents[2]
-PACKAGES = ("etl", "watchers")  # the two that own files under data/
 NOT_WALKED = "etl/news/news_get_gooddevs.py"  # the user's row T-384
 # How a file is opened or read: the builtin, a method of a path or of a handle, the loader of a handle
 METHODS = {"read_text", "read_bytes", "read", "readline", "readlines", "load"}
@@ -69,6 +70,27 @@ ALLOWED = {
     "etl/goldigging/goldigging_scavenging_etl.py:load_config:json.JSONDecodeError": "REPO: the configuration of the scavenging is a file of the repository, read with a line at ERROR. Nothing under data/ is read here.",
     # --- a question for the user ---#
     "etl/circuit_breaker.py:CircuitBreaker._load_state:Exception": "QUESTION: T-432 asks whether a failure the state cannot remember must count in the breaker. Until the user answers, a state that cannot be read is a circuit that was never open.",
+    # --- outside the two packages: the walk of T-505 ---#
+    # --- caches: what is asked again, or rebuilt ---#
+    "utils/nlp_classifier.py:NLPContentClassifier.load_model:Exception": "CACHE: the trained model is a pickle the classifier itself saves; without it the next fit retrains it, and no record is lost. One line at ERROR says the load failed.",
+    # --- the file of another owner, which is never written here ---#
+    "services/content_search.py:_read_json:(OSError, json.JSONDecodeError, ValueError)": "ANOTHER'S: the search files are the news, radar, papers and releases the ETLs wrote; the search skips one it cannot read with a line, and writes nothing here.",
+    "services/data_loader.py:load_data_from_file:json.JSONDecodeError": "ANOTHER'S: the file belongs to the ETL that writes it; this loader only hands its records to the tab or the endpoint that asked, and never writes over it.",
+    "services/data_loader.py:load_data_from_file:Exception": "ANOTHER'S: the same file of the ETL that writes it; any other failure of the read is logged and the records are not handed over. Nothing is written here.",
+    "services/watcher_events.py:_load_event:(OSError, ValueError)": "ANOTHER'S: the event files are the watcher's, one per check; this reader only shows them on the tab, and never writes over one it cannot read.",
+    "web/dashboard/components/metrics_tab.py:MetricsManager._load_recent_history:Exception": "ANOTHER'S: the run summaries are BaseETL's, one pair per run; the tab reads them to count its recent history, and never writes over one it cannot read.",
+    "web/dashboard/components/saved_items.py:_snapshot:(json.JSONDecodeError, OSError)": "ANOTHER'S: the saved items are the user's own work; this read-only snapshot renders the page, empty over a damaged file, and never writes. The write path reads the file whole right before it writes (T-504).",
+    "web/dashboard/components/shortcuts_tab.py:_load_custom_raw:(OSError, ValueError)": "ANOTHER'S: the custom shortcuts are the user's own work; the page keeps reading the lenient way so it renders over a damaged file, and never writes. The save path gates on the whole-read check and replaces the file atomically (T-504).",
+    "web/dashboard/components/shortcuts_tab.py:_custom_file_is_sound:(OSError, ValueError)": "ANOTHER'S: this read is the whole-read gate of the save path itself (T-504): a file that is there and cannot be read whole answers False, the save refuses, and the file is left as it is. Nothing is written from a default.",
+    "web/dashboard/deduplication_utils.py:load_and_filter_data:Exception": "ANOTHER'S: the file belongs to the ETL that writes it; the tab reads it to mark duplicates on screen, and never writes over it.",
+    "web/dashboard/health_monitor.py:HealthMonitor.read_per_etl_metrics:Exception": "ANOTHER'S: latest_metrics.json is the ETL's, written again by its next run; the monitor only dates and displays it, and never writes over it.",
+    "web/dashboard/trend_utils.py:load_latest_trends:Exception": "ANOTHER'S: latest_trends.json is the trends ETL's, written again by its next run; the badge and the tab only display it, and never write.",
+    # --- the notes a run keeps about itself, and the checks of its own soundness ---#
+    "alerts/file_lock.py:_release:OSError": "BOOKKEEPING: the lock is this block's own marker, read to check the holder's mark and removed right after whatever the read said; no record of data/ is read here.",
+    "utils/course_deduplication.py:deduplicate_courses_file:Exception": "BOOKKEEPING: a manual utility no script of the cycle calls (the coursera ETL imports the pure deduplicate_courses); its write sits in the same try after the read, so a failed read returns before it and the file is never written from a default.",
+    "utils/etl_runs.py:read_runs:(OSError, ValueError)": "BOOKKEEPING: the runs aggregate is the notes the cycle keeps about itself; record_run rewrites it whole under the lock, and a read it cannot take costs a stale row on the dashboard, never a record.",
+    "web/dashboard/health_monitor.py:HealthMonitor.read_latest_etl_metrics:Exception": "BOOKKEEPING: the runs aggregate again, read only to date the health of the dashboard; the next record_run writes it whole, and the monitor never writes over it.",
+    "web/dashboard/health_monitor.py:HealthMonitor._can_read_data_files:Exception": "BOOKKEEPING: the dashboard's own soundness check over the two files it lives on, the runs aggregate and the shipped shortcuts catalog; a read it cannot take lowers the answer, and nothing is written here. Both of its except clauses are this row.",
 }
 
 
@@ -142,15 +164,14 @@ def lenient(tree: ast.AST) -> list[tuple[str, str]]:
 
 
 def census(root: Path = CHECKOUT) -> set[str]:
-    """The lenient readers of the two packages, as ``module:function:except clause``."""
+    """The lenient readers of ``src``, as ``module:function:except clause``."""
     found: set[str] = set()
-    for package in PACKAGES:
-        for path in sorted((root / "src" / package).rglob("*.py")):
-            relative = path.relative_to(root / "src").as_posix()
-            if "__pycache__" in path.parts or relative == NOT_WALKED:
-                continue  # skipped by name, before it is opened
-            for function, clause in lenient(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
-                found.add(f"{relative}:{function}:{clause}")
+    for path in sorted((root / "src").rglob("*.py")):
+        relative = path.relative_to(root / "src").as_posix()
+        if "__pycache__" in path.parts or relative == NOT_WALKED:
+            continue  # skipped by name, before it is opened
+        for function, clause in lenient(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            found.add(f"{relative}:{function}:{clause}")
     return found
 
 
