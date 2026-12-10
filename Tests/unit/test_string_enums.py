@@ -14,7 +14,6 @@ import pytest
 
 MODULES = [
     "src.config.models",
-    "src.models.ai_research_model",
     "src.models.github_analytics",
     "src.models.kaggle",
     "src.models.news",

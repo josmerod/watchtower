@@ -125,7 +125,6 @@ The 19 modules below `base.py` and what each one defines, read from the code on 
 | Module | Classes | Imported by |
 | :-- | :-- | :-- |
 | `adhd.py` | `ADHDPublication(BaseModel)`: a publication with its title, authors, dates, abstract, DOI, URL and source | `etl/adhd/adhd_publications_etl.py` |
-| `ai_research_model.py` | `AIResearchPaper`; the enums `ImplementationComplexity` and `ResearchDomain` | `intelligence/ai_engines.py` |
 | `cinema.py` | `CinemaSession`: one screening, a film at a cinema on a day at a time; the helpers `session_key()`, `session_id()` and `sessions_key_of()` | `etl/cinema/cinema_sessions_etl.py` |
 | `course.py` | `CourseModel` and five subclasses, one per platform: `PluralsightCourseModel`, `MsAppliedSkillModel`, `AwsSkillBuilderModel`, `GcpSkillsBoostModel`, `LinkedInLearningCourseModel` | Five ETLs under `etl/courses/` and `etl/goldigging/goldigging_pluralsight_courses.py` |
 | `ecommerce.py` | Seven classes on `BaseModel`: `GumroadProduct` with `GumroadRawData`, `TravelDeal` with `TravelDealRawData`, `LifetimeDeal`, and `ShoppyProduct` with `ShoppyRawData` | `etl/goldigging/gumroad_scraper_etl.py`, `etl/goldigging/viajeros_piratas_etl.py`, `etl/deals/lifetimo_etl.py`; the two Shoppy classes by nothing |
