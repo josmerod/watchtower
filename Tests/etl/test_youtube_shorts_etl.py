@@ -25,7 +25,7 @@ import yt_dlp
 from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.utils import DateRange, DownloadError
 
-from src.etl import youtube_shorts_ocr_etl as etl
+from src.etl import youtube_shorts_etl as etl
 from src.etl.previous_file import ENDS_HERE
 from src.exceptions.base import error_text
 from src.exceptions.etl import ETLError
@@ -384,8 +384,8 @@ def test_a_failed_run_leaves_its_error_line_in_the_common_log(monkeypatch, tmp_p
     finally:
         logging.getLogger().removeHandler(handler)
 
-    assert etl.logger.name == "src.etl.youtube_shorts_ocr_etl"  # the module's own name: get_logger(__name__)
-    assert ("src.etl.youtube_shorts_ocr_etl", "ERROR", FAILED_LINE) in lines
+    assert etl.logger.name == "src.etl.youtube_shorts_etl"  # the module's own name: get_logger(__name__)
+    assert ("src.etl.youtube_shorts_etl", "ERROR", FAILED_LINE) in lines
 
 
 def _what_the_decoder_says(text: str) -> str:

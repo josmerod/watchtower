@@ -204,7 +204,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "cutoff = in_utc(utc_now()).timestamp() - (days * 86400)",
     ): "OURS: the epoch of the cutoff of the retention purge, taken from the clock of the process and from no date read by hand; utc_now() is the clock of UTC without its zone and in_utc() names it there before timestamp(), which would take a value without its zone for the time of the machine (T-409).",
     (
-        "etl/youtube_shorts_ocr_etl.py",
+        "etl/youtube_shorts_etl.py",
         "strptime",
         'dt = datetime.strptime(upload_date, "%Y%m%d")',
     ): "SOURCE: the upload date of a short, which yt-dlp gives in its listing as eight digits, YYYYMMDD; the line is read in the loop over that listing, and no stamp of ours reaches it.",

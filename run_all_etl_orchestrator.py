@@ -94,7 +94,7 @@ ETL_SCRIPTS = [
     "src/etl/ai_platforms/replicate_explore_playwright_etl.py",
     "src/etl/ai_platforms/ollama_library_etl.py",  # T-075: newest ollama.com/library models — Radar "🦙 Ollama"
     # Youtube
-    "src/etl/youtube_shorts_ocr_etl.py",
+    "src/etl/youtube_shorts_etl.py",
     # Courses
     "src/etl/courses/udemy_spreadsheet_etl.py",
     "src/etl/courses/ms_applied_skills_etl.py",
@@ -109,7 +109,9 @@ ETL_SCRIPTS = [
     #  src/etl/security/security_feeds_etl.py, whose output feeds the Security tab)
     # ADHD & Neurodivergent
     "src/etl/adhd/adhd_publications_etl.py",
-    "src/etl/neurodivergent/adhd_friendly_locations_etl.py",
+    # neurodivergent/adhd_friendly_locations_etl.py left out of the cycle (T-360):
+    # maqueta — su salida nadie la lee. The module stays on disk, out of the cycle
+    # like every other collector nothing reads yet.
     # Games
     "src/etl/games/games_get_deals.py",
     "src/etl/games/games_get_humblebundles.py",

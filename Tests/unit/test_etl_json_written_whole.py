@@ -117,7 +117,7 @@ WRITTEN_WHOLE = [
     "security/security_feeds_etl.py",
     "spanish_public_aid/_portal_base.py",
     "substack/substack_etl.py",
-    "youtube_shorts_ocr_etl.py",
+    "youtube_shorts_etl.py",
     # the GG.deals ETL (T-405), written whole from its first commit
     "games/games_get_ggdeals_bundles.py",
 ]

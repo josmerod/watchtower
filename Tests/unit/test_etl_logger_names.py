@@ -71,7 +71,7 @@ NAMED_IN_T388 = frozenset(
         "src/etl/skills_mcp/smithery_etl.py",
         "src/etl/stl/makerworld_etl.py",
         "src/etl/stl/printables_etl.py",
-        "src/etl/youtube_shorts_ocr_etl.py",
+        "src/etl/youtube_shorts_etl.py",
     }
 )
 
