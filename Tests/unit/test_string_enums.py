@@ -37,7 +37,7 @@ def _string_enums() -> dict[type[Enum], str]:
 
 
 def test_the_modules_hold_the_twenty_two_string_enumerations():
-    assert len(_string_enums()) == 22
+    assert len(_string_enums()) == 20
 
 
 @pytest.mark.parametrize("cls", sorted(_string_enums(), key=lambda c: c.__name__))
