@@ -483,6 +483,8 @@
 
 ## Changelog histórico
 
+- 2026-10-08 — `77f940c` (main): `goldigging_youtube_posts.py` acota memoria y tiempo (cachés con tope, `socket_timeout`, presupuesto de 45 min) tras el pico de carga del servidor de ese día. El mismo commit arrastró `linkedin_learning_etl.py` y su test sin el modelo que importaban → suite rota hasta el 2026-11-24 (T-098).
+
 - 2026-09-17 — `e6c6adc` (main): `news_get_uneed.py` sobrevive al rediseño del sitio (nombre vía `aria-label` o `title`).
 
 - 2026-09-16 — `5434cf7` (main): OpenAlex deja de honrar el `Retry-After` de 9 h (backoff corto y falla rápido) y no pisa `openalex_latest.json` con una carga vacía.
