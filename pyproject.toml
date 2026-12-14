@@ -42,7 +42,7 @@ dependencies = [
     "yt-dlp>=2026.7.4",
     "cloudscraper>=1.2.60",
     # Web framework and UI
-    "plotly>=5.0.0",
+    "plotly>=7.2.0",
     # Natural Language Processing
     "nltk>=3.10.3",
     # Configuration and utilities
