@@ -141,10 +141,11 @@ ETL_SCRIPTS = [
     "src/etl/spanish_public_aid/burjassot_ayudas_etl.py",  # Burjassot · BDNS organ L01460787
     # 4chan
     "src/etl/fourchan/fourchan_generals_etl.py",
-    # Expanded Phase 1. hashnode_etl.py was retired (T-508): its GraphQL API needs a paid
-    # plan since 2026-05-13 and nothing reads it. newsapi_etl.py joined the cycle
-    # (T-407): without WATCHTOWER_API__NEWS_API_KEY it skips with one line, and
-    # with it the run writes data/newsapi_expanded/output/ for the freshness watcher.
+    # Expanded Phase 1. hashnode_etl.py was retired (T-508): its GraphQL API has answered
+    # nothing without a token since 2026-05-13 (without one the endpoint serves HTML, not
+    # GraphQL: read on 2026-12-10), and nothing reads it. newsapi_etl.py joined the cycle
+    # (T-407): without WATCHTOWER_API__NEWS_API_KEY it skips with one line, and with it
+    # the run writes data/newsapi_expanded/output/ for the freshness watcher.
     "src/etl/expanded/github_analytics_etl.py",
     "src/etl/expanded/newsapi_etl.py",  # keyed (WATCHTOWER_API__NEWS_API_KEY): skips with one line without it (T-407)
     "src/etl/expanded/package_registry_etl.py",
