@@ -61,7 +61,7 @@ Python 3.11.5+ with UV. Data persists as timestamped JSON under `data/` (gitigno
 | [AGENTS.md](../AGENTS.md) | AI-agent workspace instructions |
 | [CODEBASE_SUMMARY](../CODEBASE_SUMMARY.md) | Map of the codebase as it is today |
 | [API_DOCS](../API_DOCS.md) | REST API reference |
-| [LICENSE](../LICENSE) | The MIT License |
+| [LICENSE](../LICENSE) | The Anti 996 License, version 1.0 (draft) |
 | [Code of Conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant, version 2.1 |
 | [Agent skills](../.agents/skills/) | The procedures agents follow: `etl-pipeline`, `dashboard-tab`, `unraid-deploy`, `task-board` |
 

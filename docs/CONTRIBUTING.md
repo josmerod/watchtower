@@ -413,7 +413,7 @@ The `dashboard-tab` skill (`.agents/skills/dashboard-tab/SKILL.md`) is the short
 
 ## License
 
-By contributing to Watchtower, you agree that your contributions will be licensed under the MIT License in [`LICENSE`](../LICENSE).
+By contributing to Watchtower, you agree that your contributions will be licensed under the Anti 996 License (version 1.0, draft) in [`LICENSE`](../LICENSE).
 
 ## Questions?
 
