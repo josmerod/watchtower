@@ -237,6 +237,21 @@ def test_the_keyed_newsapi_and_replicate_outputs_are_watched_once_their_files_ar
         assert (seen["status"], seen["age_hours"], seen["content_age_hours"]) == ("fresh", 1.0, 1.0)
 
 
+def test_the_keyed_alphaxiv_hot_feed_is_watched_once_its_file_is_on_disk(tmp_path):
+    """T-356: the «Hot» feed of alphaXiv writes only with the key the user opted into, like the three above. Its row went
+    without "requires" from PR 172 (2026-12-10) until this test, and the watcher listed the source as critical, with no
+    file and no age, in every assessment. The file alone is judged: its items carry no date the watcher reads."""
+    (entry,) = [entry for entry in SOURCE_FILES if entry["key"] == "alphaxiv_hot"]
+
+    assert entry["requires"] == entry["path"] == "arxiv/alphaxiv_hot_latest.json"
+    assert "content_date" not in entry
+    assert assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"] == []  # no key yet: no file, no alarm
+
+    _touch(tmp_path / entry["path"], 31, now=NOW)
+    seen = assess_freshness([entry], data_dir=tmp_path, now=NOW)["sources"][0]
+    assert (seen["status"], seen["age_hours"]) == ("stale", 31.0) and "content_age_hours" not in seen  # 30 hours warn
+
+
 def test_the_price_watch_is_registered_and_requires_the_products_list():
     entry = next(source for source in SOURCE_FILES if source["key"] == "price_watch")
     assert entry["path"] == "price_watch/price_watch_latest.json" and entry["requires"] == "price_watch/products.json"
