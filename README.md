@@ -1,281 +1,108 @@
-# Watchtower (MEGALITH)
+# Watchtower
 
-**A comprehensive data intelligence platform for scraping, aggregating, and visualizing data from 50+ diverse online sources.**
+**Self-hosted dashboard that gathers news, research papers, courses, game deals, security advisories and Spanish public-aid calls from across the web into one place — and tells you what's new.**
 
-Watchtower automates data collection from news sites, research platforms, game stores, course providers, AI platforms, and more. It features robust ETL pipelines, event-driven watchers, and a modern Dash-based dashboard for real-time visualization.
+[![CI](https://github.com/josmerod/watchtower/actions/workflows/ci.yml/badge.svg)](https://github.com/josmerod/watchtower/actions/workflows/ci.yml)
+[![Docker Build](https://github.com/josmerod/watchtower/actions/workflows/docker-build.yml/badge.svg)](https://github.com/josmerod/watchtower/actions/workflows/docker-build.yml)
+[![Release](https://img.shields.io/github/v/release/josmerod/watchtower)](https://github.com/josmerod/watchtower/releases)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
+[![License](https://img.shields.io/badge/license-Anti%20996-blue)](LICENSE)
 
-## Table of Contents
+There is a public instance at **[watchtower.josmerod.es](https://watchtower.josmerod.es)**. The dashboard is in Spanish.
 
-- [Overview](#overview)
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Project Structure](#project-structure)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Docker & Unraid Deployment](#docker--unraid-deployment)
-- [Development Standards](#development-standards)
-- [Contributing](#contributing)
-- [Troubleshooting](#troubleshooting)
-- [License](#license)
+![Watchtower dashboard, News tab](docs/assets/dashboard-news.png)
 
-## Overview
+## What it does
 
-Watchtower is an integrated solution for automated data acquisition, processing, and monitoring:
+-   **Collects from across the web.** 125 ETL scripts in 26 packages under `src/etl/`: news feeds, ArXiv and Hugging Face papers, LLM leaderboards, GitHub trending, course platforms, game stores and bundles, crypto quotes, security advisories, Spanish public-aid calls, Valencia events and cinema listings, and more. See [Sources](#sources).
+-   **Puts it in one dashboard.** 21 tabs built with Dash and Bootstrap, with search, filters, CSV export, read tracking and saved items.
+-   **Serves it as JSON.** A read-only FastAPI with 21 GET endpoints (20 under `/api/v1`, plus `/health`) and interactive docs at `/docs`.
+-   **Watches for changes.** Three watchers compare what a source gives with the previous run and log the events.
+-   **Keeps going when a source fails.** A script that fails never stops the rest of the cycle; the scripts built on `BaseETL` also get retries, a circuit breaker and per-run summaries.
 
--   **Automated Data Collection**: 23 ETL domains (100 scripts in the ETL orchestrator's list) scraping data from ArXiv, GitHub, Reddit, game stores, course platforms, AI platforms, security feeds, and more.
--   **Change Detection**: Event-driven watchers monitor web pages for content changes with state persistence.
--   **Interactive Dashboard**: Modern Dash-based interface with 21 tabs, Bootstrap styling, and real-time data loading.
--   **JSON API**: A read-only FastAPI service serving the collected feeds under `/api/v1`.
--   **Resilience**: `BaseETL` bundles circuit breakers, proxy rotation, retry logic, and checkpointing.
+Numbers measured on 2026-12-15.
 
-## Features
+## Quick start
 
-### ETL Pipelines (24 Domains)
--   **Research & Intelligence**: ArXiv papers, Hugging Face daily papers, AI platforms (Replicate, Ollama), LessWrong, NVD CVEs, OpenAlex, Kaggle, ADHD research
--   **News & Social**: HackerNews, Reddit, TechCrunch, Lobste.rs, Medium, 4chan, and about 40 more feeds
--   **Gaming**: Game deals, Humble Bundles, itch.io, IsThereAnyDeal, discounted gift cards, the Japanese eShop in yen and euros; Fanatical and IsThereAnyDeal need a key
--   **Education**: AWS Skill Builder, Coursera, DeepLearning.AI, GCP Skills Boost, Microsoft Applied Skills, Pluralsight, Udemy
--   **Deals & E-commerce**: Epic free games (through Free To Keep), Lifetimo, Product Hunt, Gumroad, Audible releases, Humble Books, Viajeros Piratas; ABTorrents only with the RSS address of the account (`ABTORRENTS_RSS_URL`)
--   **Security & Markets**: CISA KEV, security news, OSV advisories, CoinGecko crypto quotes
--   **Benchmarks & Open Source**: LLM leaderboards and model feeds, GitHub trending, releases and end-of-life dates for a self-hosted stack, open-source projects, package registries, Stack Exchange, Substack, Trendshift, 3D printing models (Printables, MakerWorld)
--   **Regional**: Spanish public aid from seven portals (BDNS calls and grants, GVA grants, València, Burjassot, Godella, LABORA), Valencia events, the cinema listings of València and local news
-
-### Watchers
--   Extensible `BaseWatcher` system for continuous monitoring
--   Three watchers today: `ArxivWatcher`, `CoursesWatcher`, `DataFreshnessWatcher`
--   JSON state persistence and event logging
-
-### Dashboard (19 Tabs)
--   **Dash** (port **7780**) with Bootstrap styling
--   Tabs: News, Feeds, Knowledge Garden, Videos, Learning, 4chan Generals, Shopping + Scavenging, Valencia Events, Cine, Ayudas Públicas, ArXiv Research, Benchmarks, Markets, Security, Tech Radar, Skills & MCPs, Games, Precios, Notifications, Metrics, Digest
-
-### API
--   FastAPI service (port **45714**) with 21 GET routes: 20 under `/api/v1` plus `/health`
-
-## Tech Stack
-
-| Category | Technologies |
-|----------|-------------|
-| **Language** | Python 3.11.5+ |
-| **Package Manager** | UV (10-100x faster than pip) |
-| **Data Processing** | pandas, NumPy, scikit-learn |
-| **Web Dashboard** | Dash + Bootstrap |
-| **API** | FastAPI + Uvicorn |
-| **Web Scraping** | Playwright, BeautifulSoup4, feedparser, cloudscraper |
-| **Configuration** | Pydantic Settings with nested validation |
-| **Data Models** | 21 Pydantic model modules |
-| **Storage** | JSON files (timestamped, file-based) |
-| **Quality** | Ruff (lint/format), mypy (types, advisory), pytest (testing), pre-commit (hooks) |
-| **Containerization** | Docker + docker-compose |
-
-## Project Structure
-
-```
-watchtower/
-├── src/
-│   ├── config/              # Pydantic settings management
-│   ├── etl/                 # 24 ETL pipeline domains
-│   │   ├── base.py          # BaseETL framework (Template Method)
-│   │   ├── circuit_breaker.py  # Failure isolation
-│   │   ├── proxy_manager.py    # IP rotation
-│   │   ├── arxiv/           # Research papers
-│   │   ├── ai_platforms/    # Replicate, Ollama
-│   │   ├── news/            # HackerNews, Reddit, TechCrunch, etc.
-│   │   ├── games/           # Game deals and bundles
-│   │   ├── intelligence/    # LessWrong, NVD CVEs
-│   │   ├── benchmarks/      # LLM leaderboards and model feeds
-│   │   ├── security/        # CISA KEV, security news, OSV advisories
-│   │   ├── goldigging/      # Courses (Coursera, Pluralsight, etc.) and scavenging
-│   │   └── ...              # courses, deals, ecommerce, markets, spanish_public_aid, etc.
-│   ├── models/              # 21 Pydantic model modules
-│   ├── watchers/            # Event-driven monitoring
-│   ├── api/                 # FastAPI REST API (/api/v1, /health)
-│   ├── repositories/        # Cached data access for dashboard tabs
-│   ├── web/
-│   │   └── dashboard/       # Dash dashboard (port 7780)
-│   │       ├── app.py       # Main app with tab container
-│   │       └── components/  # Tab components
-│   ├── miners/              # Specialized scrapers (Udemy course miner, crypto sentiment)
-│   ├── intelligence/        # AI enrichment engine
-│   └── utils/               # Shared utilities (NLP, file system, logging)
-├── data/                    # JSON data storage (timestamped outputs)
-├── docs/                    # Project documentation
-├── Tests/                   # pytest test suite
-├── deployment/              # Unraid deployment (Dockerfile, deploy.py, supervisord.conf)
-├── run_watchtower_dashboard.py  # Dashboard entry point
-├── run_all_etl.sh           # Batch ETL execution (runs run_all_etl_orchestrator.py)
-└── pyproject.toml           # Project config and dependencies
-```
-
-## Installation
-
-### Prerequisites
-
--   Python 3.11.5+
--   [UV](https://github.com/astral-sh/uv) (recommended package manager)
-
-### Setup
+You need Docker with Compose v2.24 or later.
 
 ```bash
-# Clone
 git clone https://github.com/josmerod/watchtower.git
 cd watchtower
-
-# Install UV (if needed)
-# Windows:
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-# macOS/Linux:
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Install all dependencies (includes the dev tools: ruff, pytest, mypy, pre-commit)
-uv sync
-
-# Install the git hooks (commit and push stages). Mandatory before you commit.
-uv run pre-commit install --hook-type pre-commit --hook-type pre-push
-
-# Install Playwright browsers (only needed by the browser-backed ETLs)
-uv run playwright install
-```
-
-## Usage
-
-### Dashboard
-
-```bash
-# Dash dashboard
-uv run python run_watchtower_dashboard.py
-# → http://localhost:7780
-```
-
-### API
-
-```bash
-# FastAPI service
-uv run uvicorn src.api.main:app --port 45714
-# → http://localhost:45714/docs (interactive docs), /health, /api/v1/*
-```
-
-Every route is a GET. Behind its public name the API sits behind Cloudflare, which answers 403 to Python's default `urllib` User-Agent (browsers and `curl` pass): a script that reads it sends a `User-Agent` that says what it is.
-
-### ETL Pipelines
-
-```bash
-# Run all ETL pipelines (5 workers; needs Bash)
-./run_all_etl.sh
-
-# Run a specific ETL
-uv run python src/etl/arxiv/arxiv_etl.py
-uv run python src/etl/news/news_get_ycombinator.py
-```
-
-### Watchers
-
-`CoursesWatcher` and `DataFreshnessWatcher` each run once per invocation and are steps of the ETL cycle; `ArxivWatcher` is a component of the ArXiv ETL.
-
-### Launcher
-
-Runs the dashboard and the ETL cycle together on a developer machine, or the production container built from the checkout:
-
-```bash
-# Dashboard and the ETL cycle in one process tree; `prod` is the same without the change watcher and DEBUG logs
-uv run python src/launcher/cli.py dev
-
-# Only the ETL cycle, or only the dashboard
-uv run python src/launcher/cli.py etl
-uv run python src/launcher/cli.py dashboard
-
-# The production container on this machine: the image the Unraid deploy builds
-uv run python src/launcher/cli.py podman-prod --build
-```
-
-The launcher runs the ETL cycle exactly as `run_all_etl_orchestrator.py` lists it. Details: `docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md`.
-
-### Testing & Quality
-
-```bash
-# Run tests
-uv run pytest
-
-# With coverage
-uv run pytest --cov=src --cov-report=html
-
-# Lint and format
-uv run ruff check .
-uv run ruff format .
-```
-
-## Docker & Unraid Deployment
-
-### Docker
-
-No credentials required for a base deploy — all API keys are optional (affected ETLs fail soft / fall back).
-
-```bash
-git clone https://github.com/josmerod/watchtower.git && cd watchtower
-cp .env.example .env   # defaults work; add API keys later for more sources
-# or: touch .env
-
-# Compose: builds deployment/Dockerfile (dashboard :7777 + API :45714)
 docker compose up -d --build
 ```
 
-There is one image recipe, `deployment/Dockerfile`: `docker compose` builds it from the checkout, and `deployment/deploy.py` (below) builds it on the server from the deploy archive. `.dockerignore` keeps the build context to what that archive carries, so neither `.env` nor `secrets/` can end up in the image. The container starts the dashboard, the API and the ETL scheduler together; the scheduler runs every ETL as soon as it starts and then every 2 hours by default (`WATCHTOWER_ETL_INTERVAL`, in seconds).
+-   Dashboard: <http://localhost:7777>
+-   API and its interactive docs: <http://localhost:45714/docs>
 
-Secrets differ between the two paths. `docker-compose.yml` mounts `data/`, `logs/` and `backups/` and passes the whole `.env` to the container when the file exists: on a machine that runs compose, keep the `UNRAID_*` credentials out of it. The Unraid path ships no secrets as files: `.env` and `secrets/` are not part of the deploy archive, and API keys reach that container only through the allowlist `CONTAINER_ENV_KEYS` in `deployment/deploy.py` — the ones set in `.env` are passed with `docker run --env-file` (names in `.env.example`), and nothing else from `.env` travels.
+No API key is needed. The first ETL cycle starts with the container and the tabs fill in as it goes; the cycle then repeats every 2 hours by default.
 
-### Unraid
+Prefer to run it from a checkout with `uv`? Follow the [Quickstart](docs/QUICKSTART.md).
 
-```bash
-# Deploy to the Unraid server (connection settings come from .env: UNRAID_HOST, UNRAID_USER, UNRAID_PASSWORD or an SSH key)
-uv run --with paramiko python deployment/deploy.py
-```
+## How it works
 
-`deploy.py` archives the working tree, uploads it, builds the image on the server, starts the container and waits for its health check; if the new container does not become healthy it rolls back to the previous image.
+| Layer | What it does | Where |
+| :-- | :-- | :-- |
+| ETL | Each script fetches one source, normalizes it and writes JSON under `data/`. `run_all_etl_orchestrator.py` runs its list of 126 entries (the 125 ETLs and the courses watcher) with 5 workers, then the data-freshness watcher. | `src/etl/` |
+| Watchers | `ArxivWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` keep their state under `data/watchers/` and log each change. | `src/watchers/` |
+| Dashboard | One Dash app with 21 tabs. It listens on port 7780; the container publishes it as 7777. | `src/web/dashboard/` |
+| API | FastAPI, read-only, on port 45714. | `src/api/` |
 
-Volume mappings used by `deploy.py`:
-```yaml
-volumes:
-  - /mnt/user/appdata/watchtower/data:/app/data
-  - /mnt/user/appdata/watchtower/logs:/app/logs
-  - /mnt/user/appdata/watchtower/backups:/app/backups
-```
+No database: everything is timestamped JSON under `data/`. The API sits behind Cloudflare, which answers 403 to Python's default `urllib` User-Agent (browsers and `curl` pass): a script that reads it sends a `User-Agent` that says what it is.
 
-## Development Standards
+The [Architecture Overview](docs/technical/ARCHITECTURE_OVERVIEW.md) has the patterns and the data layout.
 
--   **UV First**: Always use `uv run` — never `pip install` or bare `python`
--   **Type Hints**: Full Python 3.11+ annotations required
--   **Code Style**: PEP 8 via Ruff, Google-style docstrings
--   **Pydantic**: All data structures and configuration use Pydantic models
--   **Dash UI**: Single Callback Pattern, Bootstrap components, error boundaries
--   **Testing**: pytest with focus on ETL logic and data processing
--   **AI agents**: `AGENTS.md` holds the commands and conventions for AI coding agents working in this repository
+## Sources
 
-### Architecture Patterns
+| Category | What you get |
+| :-- | :-- |
+| News and tech media | Hacker News, Lobsters, TechCrunch, Ars Technica, The Verge, Wired, MIT Technology Review, The New Stack, InfoQ, Dev.to, TLDR, Lemmy, Product Hunt, Meneame, Microsiervos, Xataka, the Azure and Google AI blogs, cloud provider updates, and about 20 more feeds |
+| Research and AI | ArXiv, Hugging Face daily papers, alphaXiv, LessWrong, NVD CVEs, OpenAlex, Kaggle, Stack Exchange, package registries, Replicate and Ollama models, BridgeBench, LiveBench, OpenRouter models, ADHD publications |
+| Courses | Coursera, Pluralsight, DeepLearning.AI, Udemy, AWS Skill Builder, GCP Skills Boost, Microsoft Applied Skills, LinkedIn Learning, YouTube channels |
+| Games and deals | Game deals, Humble Bundles, itch.io, IsThereAnyDeal, Fanatical, gg.deals, key shops, gift cards, the Japanese eShop; Epic free games, Lifetimo, Gumroad, Audible releases, Humble Books, Viajeros Piratas, ABTorrents |
+| Markets and security | CoinGecko quotes, CISA KEV, security news feeds, OSV advisories |
+| Open source and self-hosting | GitHub trending, releases and end-of-life dates, Trendshift, open-source projects, Xteink firmware |
+| Agent skills and MCP | Registries such as skills.sh, Smithery, MCP.so and the GitHub MCP registry |
+| Spain and Valencia | Public-aid calls and grants: eight feeds from six portals (state, regional and local: BDNS, GVA, LABORA, València, Burjassot, Godella), Valencia events and local news, Spanish tech news, cinema listings |
+| Everything else | 4chan generals, Substack, RSS feeds, price tracking, Printables and MakerWorld models, YouTube Shorts, podcasts, a weekly digest |
 
--   **Template Method**: `BaseETL.run()` orchestrates extract → transform → load
--   **Singleton**: `get_settings()` with `@lru_cache`
--   **State Pattern**: Watcher state management with JSON persistence
--   **Component Pattern**: Modular Dash tab architecture
--   **Repository Pattern**: Cached data loading in six dashboard components (see `docs/REPOSITORY_PATTERN.md`)
+## Configure
+
+Nothing is required. Copy `.env.example` to `.env` and add the keys you have: each one is optional, and the file says what a source does without its key. Everything else is a `WATCHTOWER_<COMPONENT>__<SETTING>` environment variable.
+
+See the [Configuration Guide](docs/technical/CONFIGURATION_GUIDE.md) and the [environment section of the Deployment Guide](docs/technical/DEPLOYMENT_GUIDE.md#environment-configuration).
+
+## Run it your way
+
+| Your setup | Command | Guide |
+| :-- | :-- | :-- |
+| Docker | `docker compose up -d --build` (dashboard on 7777, API on 45714) | [Deployment Guide](docs/technical/DEPLOYMENT_GUIDE.md) |
+| Unraid | `uv run --with paramiko python deployment/deploy.py` | [Deployment Guide](docs/technical/DEPLOYMENT_GUIDE.md) |
+| A checkout with `uv` | `uv sync`, then `uv run python run_watchtower_dashboard.py` (dashboard on 7780) | [Quickstart](docs/QUICKSTART.md) |
+| One process tree for the dashboard and the ETL cycle | `uv run python src/launcher/cli.py dev` | [Advanced Deployment Guide](docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md) |
+| A systemd service | see the guide | [Advanced Deployment Guide](docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md) |
+
+## Documentation
+
+| Document | What it covers |
+| :-- | :-- |
+| [Quickstart](docs/QUICKSTART.md) | Install and run in 10 minutes |
+| [FAQ](docs/FAQ.md) | Questions and troubleshooting |
+| [API reference](API_DOCS.md) | Every route and its parameters |
+| [Architecture Overview](docs/technical/ARCHITECTURE_OVERVIEW.md) | The three layers and their patterns |
+| [ETL Development Guide](docs/technical/ETL_DEVELOPMENT_GUIDE.md) | How to add a source |
+| [Dashboard Development Guide](docs/technical/DASHBOARD_DEVELOPMENT_GUIDE.md) | How to add a tab |
+| [Watchers Guide](docs/technical/WATCHERS_GUIDE.md) | How the watchers work |
+| [Configuration Guide](docs/technical/CONFIGURATION_GUIDE.md) | Every setting |
+| [Deployment Guide](docs/technical/DEPLOYMENT_GUIDE.md) | Docker and Unraid |
+| [Advanced Deployment Guide](docs/technical/ADVANCED_DEPLOYMENT_GUIDE.md) | Launcher, systemd and scheduling |
+| [Contributing](docs/CONTRIBUTING.md) | Workflow, standards and pull requests |
+| [Full index](docs/INDEX.md) | Every document in the repository |
 
 ## Contributing
 
-1.  Fork the repository
-2.  Create a branch: `git checkout -b feat/your-feature` (prefixes: `feat/`, `fix/`, `chore/`, `docs/`)
-3.  Follow [Development Standards](#development-standards)
-4.  Write tests for new code
-5.  Run `uv run pre-commit run --all-files` and `uv run pytest`
-6.  Submit a Pull Request
-
-Read [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the full workflow. Open work is tracked in [docs/TASK_BOARD.md](docs/TASK_BOARD.md).
-
-## Troubleshooting
-
--   **Dashboard not loading**: Check that port 7780 is free. Run `uv run python run_watchtower_dashboard.py` and check console output.
--   **Playwright issues**: Run `uv run playwright install` to install browser binaries.
--   **Dependency conflicts**: Delete `.venv/` and run `uv sync` for a clean install.
--   **ETL failures**: Check `data/{etl_name}/output/` for error logs and `logs/` for detailed output.
+Bug reports, feature requests and questions go through the [issue forms](https://github.com/josmerod/watchtower/issues/new/choose). Pull requests follow [CONTRIBUTING.md](docs/CONTRIBUTING.md). Please report a vulnerability privately, as [SECURITY.md](SECURITY.md) says.
 
 ## License
 
-`pyproject.toml` declares an MIT license, but the repository does not include a `LICENSE` file.
+The Anti 996 License, version 1.0 (draft), in [`LICENSE`](LICENSE). You may use, modify and redistribute the software, commercially too, as long as you keep its notice and meet its labour-law conditions. It is not an OSI-approved license.

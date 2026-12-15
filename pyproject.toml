@@ -6,14 +6,14 @@ authors = [
     { name = "Mejias Rodriguez, Jose Manuel", email = "6855753+josmerod@users.noreply.github.com" }
 ]
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-Anti-996"
 license-files = ["LICENSE"]
 requires-python = ">=3.11.5"
 keywords = ["data-collection", "monitoring", "etl", "web-scraping", "data-intelligence"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
+    "License :: Other/Proprietary License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",

@@ -76,7 +76,7 @@ The orchestrator runs the 124 entries of `ETL_SCRIPTS` (123 ETLs, 1 watcher), ea
 - **Pre-commit is mandatory**: `uv run pre-commit install --hook-type pre-commit --hook-type pre-push`. The commit stage runs the basic `pre-commit-hooks`, ruff, codespell, shellcheck and detect-secrets; the push stage runs the tests.
 - **Pydantic models** for everything an ETL or the API outputs.
 - **Paths**: resolve them with `get_project_root()`; no absolute paths.
-- **License**: `pyproject.toml` declares MIT. The repository has no `LICENSE` file.
+- **License**: the Anti 996 License, version 1.0 (draft), in `LICENSE` and declared in `pyproject.toml`.
 
 ## Deliberately gone
 

@@ -24,7 +24,7 @@ Watchtower is a data intelligence and monitoring platform that aggregates, proce
 
 ### Is Watchtower free?
 
-Yes, Watchtower is open-source software licensed under the MIT License. It's completely free to use, modify, and distribute.
+Yes. Watchtower is free to use, modify and redistribute under the Anti 996 License (version 1.0, draft), in [`LICENSE`](../LICENSE): keep its notice when you redistribute, and meet its labour-law conditions. It is not an OSI-approved license.
 
 ### What are the system requirements?
 
@@ -325,7 +325,7 @@ Watchtower only collects publicly available data from the sources you configure.
 
 ### Can I use Watchtower commercially?
 
-Yes! The MIT License permits commercial use. See the LICENSE file for details.
+Yes. The Anti 996 License permits commercial use, as long as you keep its notice and meet its labour-law conditions. See [`LICENSE`](../LICENSE).
 
 ## Advanced Questions
 
