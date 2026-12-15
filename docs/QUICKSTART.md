@@ -85,17 +85,12 @@ uv run uvicorn src.api.main:app --port 45714
 ./run_all_etl.sh
 ```
 
-### Start Watchers
+### Run the Watchers
+
+The watchers are steps of the ETL cycle above, so there is nothing separate to start. To run one by hand:
 
 ```bash
-# List available watchers
-uv run python src/watchers/run_watcher.py --list
-
-# Run specific watcher once
-uv run python src/watchers/run_watcher.py ms_applied_skills --once
-
-# Run all watchers continuously
-uv run python src/watchers/run_watcher.py
+uv run python src/watchers/courses_watcher.py
 ```
 
 ### Explore the Data

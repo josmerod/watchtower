@@ -413,35 +413,23 @@ class AggregationWatcher(BaseWatcher):
 
 ### Running Watchers
 
-#### Single Execution
+The watchers are steps of the ETL cycle, described below; there is no manual runner. To run one by hand, outside the cycle:
 
 ```bash
-uv run python src/watchers/run_watcher.py ms_applied_skills --once
+# One courses check
+uv run python src/watchers/courses_watcher.py
+
+# One freshness check
+uv run python src/watchers/data_freshness_watcher.py
 ```
 
-#### Continuous Monitoring
+Each script runs one check and exits. `ArxivWatcher` has no entry point of its own: `src/etl/arxiv/arxiv_etl.py` creates it and calls `watcher.run(continuous=False, max_runs=1)`.
 
-```bash
-# Run continuously with automatic interval management
-uv run python src/watchers/run_watcher.py ms_applied_skills
-
-# Run all registered watchers
-uv run python src/watchers/run_watcher.py
-```
-
-#### List Available Watchers
-
-```bash
-uv run python src/watchers/run_watcher.py --list
-```
-
-`run_watcher.py` is the manual runner. `list_available_watchers()` returns only `ms_applied_skills`, so that is the only watcher it can launch; `--interval` sets the seconds between checks (default: 3600) and `--num-runs` limits a continuous run.
-
-The runner is not how the repository's watchers run in production. There is no watchers service: `deployment/supervisord.conf` starts three programs, `dashboard`, `api` and `etl_scheduler`, and the scheduler (`deployment/etl_scheduler.py`) runs `./run_all_etl.sh` when it starts and then every 2 hours (`WATCHTOWER_ETL_INTERVAL`, 7200 seconds when unset). That cycle is the list `ETL_SCRIPTS` in `run_all_etl_orchestrator.py`, which includes `src/watchers/ms_skills_watcher.py` and `src/watchers/courses_watcher.py`: `MSAppliedSkillsWatcher` and `CoursesWatcher` each run once per invocation and exit. `DataFreshnessWatcher` is not in that list: it flags the sources that failed to refresh in the current run, so the orchestrator runs `src/watchers/data_freshness_watcher.py` once more, after every ETL of the pool has finished writing (T-111). `ArxivWatcher` is not run on its own; `src/etl/arxiv/arxiv_etl.py` creates it and calls `watcher.run(continuous=False, max_runs=1)`.
+That is not how the repository's watchers run in production. There is no watchers service: `deployment/supervisord.conf` starts three programs, `dashboard`, `api` and `etl_scheduler`, and the scheduler (`deployment/etl_scheduler.py`) runs `./run_all_etl.sh` when it starts and then every 2 hours (`WATCHTOWER_ETL_INTERVAL`, 7200 seconds when unset). That cycle is the list `ETL_SCRIPTS` in `run_all_etl_orchestrator.py`, which includes `src/watchers/courses_watcher.py`: `CoursesWatcher` runs once per invocation and exits. `DataFreshnessWatcher` is not in that list: it flags the sources that failed to refresh in the current run, so the orchestrator runs `src/watchers/data_freshness_watcher.py` once more, after every ETL of the pool has finished writing (T-111). `ArxivWatcher` is not run on its own; `src/etl/arxiv/arxiv_etl.py` creates it and calls `watcher.run(continuous=False, max_runs=1)`.
 
 ### Outside the Cycle
 
-A watcher of your own that must run on its own schedule, on a machine of your own, is a job for that machine's scheduler around the runner. On Windows, Task Scheduler takes the program `uv`, with the arguments `run python src/watchers/run_watcher.py --once` and *Start in* set to the repository root.
+A watcher of your own that must run on its own schedule, on a machine of your own, is a job for that machine's scheduler around the script. On Windows, Task Scheduler takes the program `uv`, with the arguments `run python src/watchers/<your_watcher>.py` and *Start in* set to the repository root.
 
 The repository ships no service for this. `docker-compose.yml` declares one service, `watchtower`, and the systemd unit `services/watchtower.service` starts the launcher, not the runner: in the container, watchers only run inside the ETL cycle described above.
 
@@ -631,10 +619,8 @@ class WellDocumentedWatcher(BaseWatcher):
 
 - **Base Watcher Source**: `src/watchers/base_watcher.py`
 - **ArXiv Watcher**: `src/watchers/arxiv_watcher.py`
-- **MS Skills Watcher**: `src/watchers/ms_skills_watcher.py`
 - **Courses Watcher**: `src/watchers/courses_watcher.py`
 - **Data Freshness Watcher**: `src/watchers/data_freshness_watcher.py`
-- **Runner**: `src/watchers/run_watcher.py`
 
 ## Troubleshooting
 

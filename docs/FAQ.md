@@ -112,16 +112,14 @@ Watchers are monitoring components that continuously check data sources for chan
 
 ### How do I run watchers?
 
+You normally don't: the watchers are steps of the ETL cycle. `src/watchers/courses_watcher.py` is one of the scripts the orchestrator runs, `src/watchers/data_freshness_watcher.py` runs once after the pool, and the ArXiv ETL runs `ArxivWatcher` itself. To run one by hand, outside the cycle:
+
 ```bash
-# Run specific watcher once
-uv run python src/watchers/run_watcher.py ms_applied_skills --once
-
-# Run all watchers continuously
-uv run python src/watchers/run_watcher.py
-
-# List available watchers
-uv run python src/watchers/run_watcher.py --list
+uv run python src/watchers/courses_watcher.py
+uv run python src/watchers/data_freshness_watcher.py
 ```
+
+Each runs one check and exits. There is no continuous mode and no manual runner.
 
 ### Can I create custom watchers?
 
@@ -185,7 +183,7 @@ See the [Quickstart Guide](QUICKSTART.md) for scheduling instructions.
 
 ### Can watchers run continuously?
 
-They already do, in production: the watchers are part of the ETL cycle the scheduler runs every 2 hours, so there is no service to set up. The manual runner loops on its own with `--interval` (3600 seconds by default) and `--num-runs` to stop after a count.
+They already do, in production: the watchers are part of the ETL cycle the scheduler runs every 2 hours, so there is no service to set up. Outside the container they run as often as you run the cycle (`bash run_all_etl.sh`); there is no separate loop.
 
 ## Performance & Optimization
 
