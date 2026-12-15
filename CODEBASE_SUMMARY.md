@@ -17,8 +17,8 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 
 | Path | Contents |
 | :-- | :-- |
-| `src/etl/` | 26 domain packages; 123 of their scripts are in the ETL cycle. Shared modules: `base.py` (`BaseETL`), `circuit_breaker.py`, `proxy_manager.py` |
-| `src/models/` | 23 Pydantic modules; the bases (`TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`) are in `base.py` |
+| `src/etl/` | 26 domain packages; 125 of the scripts under `src/etl/` are in the ETL cycle. Shared modules: `base.py` (`BaseETL`), `circuit_breaker.py`, `proxy_manager.py` |
+| `src/models/` | 20 Pydantic modules; the bases (`TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`) are in `base.py` |
 | `src/watchers/` | `base_watcher.py` (`BaseWatcher`), three watchers |
 | `src/web/dashboard/` | `app.py` (layout and tab registry), `components/` (22 tab modules and shared helpers), `assets/` (CSS and JS) |
 | `src/api/` | `main.py` (app, CORS, health), `routers.py`, `public.py`, `search.py`, `models.py`, `export_openapi.py` |
@@ -44,7 +44,7 @@ Watchtower collects data from public web sources, normalizes it into JSON files 
 | `uv run python src/launcher/cli.py dev` | Starts the launcher on a developer machine: the dashboard and the ETL cycle (`ETL_SCRIPTS`, five at a time) in one process tree. Also `prod`, `etl`, `dashboard`, `podman-prod`, `podman-stop`, `service`, `status` |
 | `uv run --with paramiko python deployment/deploy.py` | Deploys to the Unraid server |
 
-The orchestrator runs the 124 entries of `ETL_SCRIPTS` (123 ETLs, 1 watcher), each as `uv run python <script>` in a pool of 5 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
+The orchestrator runs the 126 entries of `ETL_SCRIPTS` (125 ETLs, 1 watcher), each as `uv run python <script>` in a pool of 5 workers, with one log per script under `logs/`. After the pool it runs `src/watchers/data_freshness_watcher.py` on its own, then `src/utils/snapshot_retention.py`, then `run_backup.py` — a verified archive of `data/` and `logs/` in `backups/`, made only when the newest one is more than 20 hours old.
 
 ## Contracts to build on
 

@@ -92,15 +92,15 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-06, after PR #139 (the modules of the
-ETL, again on 2026-12-09, with T-496); re-check before quoting them.
+Counts were measured on 2026-12-06, after PR #139, and again on
+2026-12-15, with T-512; re-check before quoting them.
 
 - **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 207
   modules, every `.py` file under it, `__init__.py` included). Of the
-  modules, 123 are the ETL scripts of the cycle; helpers that are not
+  modules, 125 are the ETL scripts of the cycle; helpers that are not
   scripts, such as `news/_feed.py` and `run_summary.py`, count as modules.
   Two styles coexist:
-  - **`BaseETL[I, O]`** (`src/etl/base.py`, 35 of the 123 ETL scripts). The
+  - **`BaseETL[I, O]`** (`src/etl/base.py`, 36 of the 125 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
@@ -108,21 +108,21 @@ ETL, again on 2026-12-09, with T-496); re-check before quoting them.
     `ETLError`. Let a failed request propagate out of `extract()`: caught
     there and turned into an empty list, it counts as an empty run, and only
     the third in a row fails.
-  - **Plain module with `main()`** (the other 88 ETL scripts, the majority).
+  - **Plain module with `main()`** (the other 89 ETL scripts, the majority).
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (124 entries: 123 ETLs and
+    `run_all_etl_orchestrator.py` (126 entries: 125 ETLs and
     1 watcher; 5 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 125 scripts. The launcher (`src/launcher/`) reads
+    the pool, so a cycle is 127 scripts. The launcher (`src/launcher/`) reads
     the same list at every cycle.
-- **Data models** (`src/models/`, 23 modules besides its `__init__.py`):
+- **Data models** (`src/models/`, 20 modules besides its `__init__.py`):
   Pydantic, built on the bases
   `TimestampedModel`, `StatusModel`, `ErrorModel`, `PaginatedResponse`.
   Nothing forces an ETL to use them (the base class validates nothing:
   `BaseETL.validate_data()` went on 2026-12-02, only its test called it),
   so an ETL that uses a model builds the instances itself; keep to it.
-- **Watchers** (`src/watchers/`, 4 subclasses of `BaseWatcher`): implement
+- **Watchers** (`src/watchers/`, 3 subclasses of `BaseWatcher`): implement
   `extract_value()` and `has_changed()`; state lives in
   `data/watchers/<name>/`.
 - **Dashboard** (`src/web/dashboard/`): Dash + Bootstrap, 21 registered tabs
@@ -417,7 +417,7 @@ Phrases the user uses to raise or lower the bar:
   last line is `REHEARSAL OK` or `REHEARSAL FAILED: …`, and it never touches the
   running container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (125 scripts,
+- Every deploy or container restart starts a **full ETL cycle** (127 scripts,
   5 workers) before the scheduler settles into its 2-hour rhythm. Do not
   restart casually, and deploy between cycles: one takes about 15–17 minutes
   (21 on the day the daily YouTube themes are due), and up to 46 the first
