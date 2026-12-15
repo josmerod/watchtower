@@ -149,7 +149,7 @@ Three things the table shows:
 
 - **Not every class is named `*Model`.** `ADHDPublication`, `CinemaSession`, `ExchangeRate`, `KeyShopDeal`, `WatchProduct` and `PriceRow` are models too; search by the module name when in doubt.
 - **Some classes have no consumer under `src/`.** Until 2026-12-02 twenty classes more were named by nothing: `museums.py` whole, four classes and two enums of `github.py`, and some of `hashnode.py`, `kaggle.py`, `news.py`, `newsapi.py`, `openalex.py` and `stackexchange.py`; they went under T-309, and `Tests/unit/test_models_have_consumers.py` fails when a class of `src/models/` is named by no other code file. What stays is exercised by its tests alone: `ShoppyProduct`, `ShoppyRawData`, and `SpanishPublicAidModel` with its seven helper models (`Tests/models/`); the portal ETLs and the Ayudas tab work with `PortalAidModel`.
-- **An ETL that uses a model does so at both ends.** It builds instances and writes `[item.model_dump() for item in items]`, with `mode="json"` where a datetime must become a string (`etl/cinema/cinema_sessions_etl.py`, `etl/expanded/hashnode_etl.py`, `etl/skills_mcp/mcpso_etl.py`), and it reads back with `Model.model_validate(entry)`, skipping with a warning an entry that fails (`etl/price_watch/price_watch_etl.py`).
+- **An ETL that uses a model does so at both ends.** It builds instances and writes `[item.model_dump() for item in items]`, with `mode="json"` where a datetime must become a string (`etl/cinema/cinema_sessions_etl.py`, `etl/skills_mcp/mcpso_etl.py`), and it reads back with `Model.model_validate(entry)`, skipping with a warning an entry that fails (`etl/price_watch/price_watch_etl.py`).
 
 ---
 
