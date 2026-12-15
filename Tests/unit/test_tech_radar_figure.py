@@ -6,9 +6,11 @@ all the bubbles of a quadrant-and-ring cell on one spot, their names on top of o
 dark paper and a hover that indexed records as if they were lists.
 """
 
+import ast
 import math
 from datetime import datetime
 from itertools import combinations
+from pathlib import Path
 from types import SimpleNamespace
 
 import dash_bootstrap_components as dbc
@@ -17,7 +19,7 @@ from dash import dcc
 
 from src.web.dashboard.components import metrics_tab
 from src.web.dashboard.components import tech_radar_tab as tab
-from src.web.dashboard.utils import DARK_FIGURE
+from src.web.dashboard.utils import DARK_FIGURE, GRAPH_CONFIG
 
 RECORD = {"tech": "docker", "quadrant": "Platforms", "mentions": 9, "sources": ["Hacker News"], "examples": [], "ring": "Adopt"}
 ADOPT_CROWD = [{**RECORD, "tech": f"tech{index}", "mentions": 70 - index} for index in range(10)]  # Platforms x Adopt: ten technologies, as in the real data
@@ -78,6 +80,18 @@ def test_every_graph_is_drawn_for_the_dark_dashboard():
 def test_the_theme_keeps_the_card_visible():
     assert DARK_FIGURE["paper_bgcolor"] == "rgba(0, 0, 0, 0)"
     assert DARK_FIGURE["plot_bgcolor"] == "rgba(0, 0, 0, 0)"
+
+
+def test_no_graph_offers_to_share_the_chart_to_the_cloud():
+    """Plotly 7 (plotly.js 4) draws a "Share chart..." button on every modebar, and it uploads the figure to Plotly's cloud: every graph states it out."""
+    assert GRAPH_CONFIG == {"showSendToCloud": False}
+
+    sources = Path(metrics_tab.__file__).parents[1].rglob("*.py")
+    graphs = [(path, call) for path in sources for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(call, ast.Call) and ast.unparse(call.func) == "dcc.Graph"]
+    assert graphs, "the walk found no graph"
+    for path, call in graphs:
+        stated = [keyword for keyword in call.keywords if keyword.arg == "config" and isinstance(keyword.value, ast.Name) and keyword.value.id == "GRAPH_CONFIG"]
+        assert stated, f"{path.name}:{call.lineno} draws a graph without config=GRAPH_CONFIG"
 
 
 # --- One spot per bubble ---

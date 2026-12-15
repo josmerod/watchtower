@@ -45,7 +45,7 @@ from src.web.dashboard.components.shared.icons import icon
 from src.web.dashboard.components.shared.table import create_refresh_button
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.source_names import SOURCE_NAMES
-from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS
+from src.web.dashboard.utils import DARK_FIGURE, DROPDOWN_LABELS, GRAPH_CONFIG
 
 logger = get_logger(__name__)
 
@@ -938,7 +938,7 @@ def _render_radar_plot() -> dbc.Card:
         [
             dbc.CardHeader(html.H6("📡 Radar — Tecnologías detectadas en las últimas publicaciones", className="mb-0")),
             # The figure brings its own height now (T-237): the plot grows with its rows, and a fixed 560 px here would squeeze it back.
-            dbc.CardBody(dcc.Graph(id="tech-radar-plot", figure=_build_radar_figure(records), style={"minWidth": f"{_FIGURE_MIN_WIDTH}px"}), style={"overflowX": "auto"}),
+            dbc.CardBody(dcc.Graph(id="tech-radar-plot", figure=_build_radar_figure(records), config=GRAPH_CONFIG, style={"minWidth": f"{_FIGURE_MIN_WIDTH}px"}), style={"overflowX": "auto"}),
             dbc.CardFooter(
                 html.Small(
                     f"{len(records)} tecnologías detectadas (diccionario curado v1, ≥2 menciones). Tamaño = menciones; color = numero de fuentes.",

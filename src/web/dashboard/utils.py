@@ -18,6 +18,9 @@ logger = get_logger(__name__)
 # otherwise, and the dashboard then shows dark text on a dark paper. The template brings the light text, the
 # axis lines and the legend colors; the two backgrounds stay transparent so the card shows through.
 DARK_FIGURE = {"template": "plotly_dark", "paper_bgcolor": "rgba(0, 0, 0, 0)", "plot_bgcolor": "rgba(0, 0, 0, 0)"}
+# What every graph states in its ``config``. Plotly 7 (plotly.js 4) draws a "Share chart..." button on every modebar, and
+# it uploads the figure to Plotly's cloud: a dashboard of this kind offers no such thing.
+GRAPH_CONFIG: dcc.Graph.Config = {"showSendToCloud": False}
 # What the dropdowns say inside the list they open: the search box, the buttons that clear, the empty result.
 # Dash's own words are English, and it takes the whole set or none. Born in Videos, shared by every dropdown since
 # T-316: the menu of a dcc.Dropdown is capped by the component itself (200 px, or the window less 100) and scrolls.
