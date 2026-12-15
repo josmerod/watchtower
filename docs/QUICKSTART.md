@@ -183,7 +183,7 @@ Once you have the basics running:
 
 1. Read the [Contributing Guide](CONTRIBUTING.md) for the development workflow
 2. Explore [ETL Development Guide](technical/ETL_DEVELOPMENT_GUIDE.md) to create custom pipelines
-3. Deploy it: see [Docker & Unraid Deployment](../README.md#docker--unraid-deployment) in the README
+3. Deploy it: see the [Deployment Guide](technical/DEPLOYMENT_GUIDE.md)
 4. Configure [watchers](technical/WATCHERS_GUIDE.md) for change detection
 
 Happy monitoring! 🎯

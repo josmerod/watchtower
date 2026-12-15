@@ -10,6 +10,9 @@ Python 3.11.5+ with UV. Data persists as timestamped JSON under `data/` (gitigno
 | [Quickstart](QUICKSTART.md) | Install and run in 10 minutes |
 | [FAQ](FAQ.md) | Frequently asked questions |
 | [Contributing](CONTRIBUTING.md) | How to contribute; pull requests follow the template in `.github/pull_request_template.md` |
+| [Security policy](../SECURITY.md) | How to report a vulnerability privately |
+| [Support](../SUPPORT.md) | Where to ask for help |
+| [Issue forms](../.github/ISSUE_TEMPLATE/) | The bug, feature and question forms; blank issues are off |
 | [Architecture Overview](technical/ARCHITECTURE_OVERVIEW.md) | System architecture (3 layers) |
 | [CODEBASE_SUMMARY.md](../CODEBASE_SUMMARY.md) | What the platform is made of: layers, entry points, deployment |
 | [PRD.md](PRD.md) | Product requirements |
@@ -54,7 +57,7 @@ Python 3.11.5+ with UV. Data persists as timestamped JSON under `data/` (gitigno
 
 | Doc | What it covers |
 | :-- | :-- |
-| [README](../README.md) | Project overview and install |
+| [README](../README.md) | What it is, the quick start and the way into the rest of the docs |
 | [AGENTS.md](../AGENTS.md) | AI-agent workspace instructions |
 | [CODEBASE_SUMMARY](../CODEBASE_SUMMARY.md) | Map of the codebase as it is today |
 | [API_DOCS](../API_DOCS.md) | REST API reference |
