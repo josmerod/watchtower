@@ -9,15 +9,22 @@ agent, compared on 2026-12-06, which the module sends since T-406):
   Astro: there is no ``__NEXT_DATA__`` or ``self.__next_f`` payload to decode,
   and it publishes no feed (``/feed.xml``, ``/index.xml``, ``/new.xml`` and
   ``/feed`` answer 404).
-- Each post is one ``div.story`` card with its title and link
-  (``/post/<slug>-<id>``), the author's username, the upvotes, the number of
-  comments and the instant it was published (``a.story__time-ago[data-t]``,
-  ISO 8601).
+- Each post is one card with its title and link (``/post/<slug>-<id>``), the
+  author's username, the upvotes, the number of comments and the instant it
+  was published (ISO 8601). The page has had two designs, and both are read:
+  until 2026-12-15 a ``div.story`` under ``.feed-page__list`` (the date in
+  ``a.story__time-ago[data-t]``); since that day, an ``article.sfp-post`` under
+  ``.sfp-feed`` (the title in ``h3.sfp-title``, the author in ``a.sfp-user``,
+  written ``@name``, the date in ``time[datetime]``). The site keeps its pages
+  at the edge for days after a deploy, so the old one can still come back.
+  The Build Board keeps ``div.story`` cards of its own, now inside the
+  container of the list: they are products, and carry no date.
 
 What it does not give:
 
-- The text of a post: a card carries its title only, so ``description`` is
-  empty.
+- The text of a post, which the script does not read: no card carried it
+  until 2026-12-15; the new card prints it under ``p.sfp-body``, and
+  ``description`` stays empty.
 - ``/new``. That address is the profile page of a member named "new" (the
   route ``/[username]`` wins over it) and holds no post: the newest list is
   ``/newest``.
@@ -57,9 +64,9 @@ NEWEST_URL = "https://www.indiehackers.com/newest"
 SOURCE_NAME = "Indie Hackers"
 REQUEST_TIMEOUT_SECONDS = 30
 
-# Where the list lives on the page: the container of the posts, and one card per post.
-_LIST_SELECTOR = ".feed-page__list"
-_CARD_SELECTOR = ".story"
+# Where the list lives on the page: its container and one card per post, in both designs. The two are pairs: the
+# Build Board keeps ``div.story`` cards inside the container of the new list, and they are not posts.
+_CARD_SELECTOR = ".feed-page__list .story, .sfp-feed article.sfp-post"
 
 # Cloudflare's interstitial. A plain client never passes it, so such an answer is not retried.
 _CHALLENGE_HEADER = "cf-mitigated"
@@ -115,19 +122,19 @@ def _post_of(card: Tag, processed_at: str) -> dict[str, Any] | None:
     under ``metadata`` (``score`` is the upvotes), as the records of this
     source always did.
     """
-    link = card.select_one("a.story__text-link")
-    title = _text(link.select_one(".story__title") if link is not None else None)
+    link = card.select_one("a.story__text-link, .sfp-title a")  # around the title until 2026-12-15, inside it since
+    title = _text(card.select_one(".story__title, .sfp-title"))
     href = _attribute(link, "href")
     if not title or not href:
         return None
-    time_ago = card.select_one("a.story__time-ago")
+    moment = card.select_one("a.story__time-ago, time")
     return {
         "title": title,
         "url": urljoin(NEWEST_URL, href),
         "source": SOURCE_NAME,
-        "published_at": _published_iso(_attribute(time_ago, "data-t")),
+        "published_at": _published_iso(_attribute(moment, "data-t") or _attribute(moment, "datetime")),
         "description": "",
-        "author": _text(card.select_one(".story__byline .user-link__name--username")),
+        "author": _text(card.select_one(".story__byline .user-link__name--username, a.sfp-user")).lstrip("@ "),
         "metadata": {
             "api_source": "indiehackers_site",
             "processed_at": processed_at,
@@ -160,7 +167,7 @@ def parse_newest_page(html: str, *, now: datetime | None = None) -> list[dict[st
     moment = now or datetime.now(UTC)
     processed_at = (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).isoformat()
     soup = BeautifulSoup(html, "html.parser")
-    cards = soup.select(f"{_LIST_SELECTOR} {_CARD_SELECTOR}")
+    cards = soup.select(_CARD_SELECTOR)
     if not cards:
         raise IndieHackersUnavailable(f"{NEWEST_URL} carries no post list ({len(html)} characters read): the page changed or is not the list")
     posts: list[dict[str, Any]] = []
