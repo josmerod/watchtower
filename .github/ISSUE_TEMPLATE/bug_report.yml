@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as it should.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "The repository is public: no address, credential or personal data here."
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: how-to-reproduce
+    attributes:
+      label: How to reproduce it
+      placeholder: |
+        1. Go to ...
+        2. Click on ...
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How do you run Watchtower?
+      options:
+        - Docker Compose
+        - Unraid
+        - From a checkout with uv
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release tag, or the commit of main.
+      placeholder: v0.1.0
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: The lines that show the problem. No address, credential or personal data.
+      render: shell
