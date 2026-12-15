@@ -18,13 +18,13 @@ There is a public instance at **[watchtower.josmerod.es](https://watchtower.josm
 -   **Puts it in one dashboard.** 21 tabs built with Dash and Bootstrap, with search, filters, CSV export, read tracking and saved items.
 -   **Serves it as JSON.** A read-only FastAPI with 21 GET endpoints (20 under `/api/v1`, plus `/health`) and interactive docs at `/docs`.
 -   **Watches for changes.** Three watchers compare what a source gives with the previous run and log the events.
--   **Keeps going when a source fails.** A failed request is isolated (retries, circuit breakers, per-run summaries) and never stops the rest of the cycle.
+-   **Keeps going when a source fails.** A script that fails never stops the rest of the cycle; the scripts built on `BaseETL` also get retries, a circuit breaker and per-run summaries.
 
 Numbers measured on 2026-12-15.
 
 ## Quick start
 
-You need Docker with Compose v2.
+You need Docker with Compose v2.24 or later.
 
 ```bash
 git clone https://github.com/josmerod/watchtower.git
@@ -43,7 +43,7 @@ Prefer to run it from a checkout with `uv`? Follow the [Quickstart](docs/QUICKST
 
 | Layer | What it does | Where |
 | :-- | :-- | :-- |
-| ETL | Each script fetches one source, normalizes it and writes JSON under `data/`. `run_all_etl_orchestrator.py` runs the 125 scripts with 5 workers. | `src/etl/` |
+| ETL | Each script fetches one source, normalizes it and writes JSON under `data/`. `run_all_etl_orchestrator.py` runs its list of 126 entries (the 125 ETLs and the courses watcher) with 5 workers, then the data-freshness watcher. | `src/etl/` |
 | Watchers | `ArxivWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` keep their state under `data/watchers/` and log each change. | `src/watchers/` |
 | Dashboard | One Dash app with 21 tabs. It listens on port 7780; the container publishes it as 7777. | `src/web/dashboard/` |
 | API | FastAPI, read-only, on port 45714. | `src/api/` |
@@ -60,10 +60,10 @@ The [Architecture Overview](docs/technical/ARCHITECTURE_OVERVIEW.md) has the pat
 | Research and AI | ArXiv, Hugging Face daily papers, alphaXiv, LessWrong, NVD CVEs, OpenAlex, Kaggle, Stack Exchange, package registries, Replicate and Ollama models, BridgeBench, LiveBench, OpenRouter models, ADHD publications |
 | Courses | Coursera, Pluralsight, DeepLearning.AI, Udemy, AWS Skill Builder, GCP Skills Boost, Microsoft Applied Skills, LinkedIn Learning, YouTube channels |
 | Games and deals | Game deals, Humble Bundles, itch.io, IsThereAnyDeal, Fanatical, gg.deals, key shops, gift cards, the Japanese eShop; Epic free games, Lifetimo, Gumroad, Audible releases, Humble Books, Viajeros Piratas, ABTorrents |
-| Markets and security | CoinGecko quotes, security news feeds, OSV advisories |
+| Markets and security | CoinGecko quotes, CISA KEV, security news feeds, OSV advisories |
 | Open source and self-hosting | GitHub trending, releases and end-of-life dates, Trendshift, open-source projects, Xteink firmware |
 | Agent skills and MCP | Registries such as skills.sh, Smithery, MCP.so and the GitHub MCP registry |
-| Spain and Valencia | Public-aid calls and grants from eight public portals (state, regional and local: BDNS, GVA, LABORA, València, Burjassot, Godella), Valencia events and local news, Spanish tech news, cinema listings |
+| Spain and Valencia | Public-aid calls and grants: eight feeds from six portals (state, regional and local: BDNS, GVA, LABORA, València, Burjassot, Godella), Valencia events and local news, Spanish tech news, cinema listings |
 | Everything else | 4chan generals, Substack, RSS feeds, price tracking, Printables and MakerWorld models, YouTube Shorts, podcasts, a weekly digest |
 
 ## Configure
