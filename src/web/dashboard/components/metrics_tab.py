@@ -25,7 +25,7 @@ from src.utils.file_system import get_project_root
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
 from src.web.dashboard.components.shared.icons import icon
-from src.web.dashboard.utils import DARK_FIGURE, get_data_path
+from src.web.dashboard.utils import DARK_FIGURE, GRAPH_CONFIG, get_data_path
 
 # Configure logging
 logger = get_logger(__name__)
@@ -615,6 +615,7 @@ def render_metrics_tab():
                                             dcc.Graph(
                                                 id="metrics-time-series-chart",
                                                 figure=create_time_series_chart(metrics_manager.get_time_series_data(days=7)),
+                                                config=GRAPH_CONFIG,
                                                 style={"height": "400px"},
                                             ),
                                         ]
@@ -643,6 +644,7 @@ def render_metrics_tab():
                                             dcc.Graph(
                                                 id="metrics-error-chart",
                                                 figure=create_error_chart(metrics_manager.get_error_counts()),
+                                                config=GRAPH_CONFIG,
                                                 style={"height": "400px"},
                                             ),
                                         ]
