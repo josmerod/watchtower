@@ -14,7 +14,7 @@ There is a public instance at **[watchtower.josmerod.es](https://watchtower.josm
 
 ## What it does
 
--   **Collects from across the web.** 125 ETL scripts in 26 packages under `src/etl/`: news feeds, ArXiv and Hugging Face papers, LLM leaderboards, GitHub trending, course platforms, game stores and bundles, crypto quotes, security advisories, Spanish public-aid calls, Valencia events and cinema listings, and more. See [Sources](#sources).
+-   **Collects from across the web.** 123 ETL scripts in 26 packages under `src/etl/`: news feeds, ArXiv and Hugging Face papers, LLM leaderboards, GitHub trending, course platforms, game stores and bundles, crypto quotes, security advisories, Spanish public-aid calls, Valencia events and cinema listings, and more. See [Sources](#sources).
 -   **Puts it in one dashboard.** 21 tabs built with Dash and Bootstrap, with search, filters, CSV export, read tracking and saved items.
 -   **Serves it as JSON.** A read-only FastAPI with 21 GET endpoints (20 under `/api/v1`, plus `/health`) and interactive docs at `/docs`.
 -   **Watches for changes.** Three watchers compare what a source gives with the previous run and log the events.
@@ -43,7 +43,7 @@ Prefer to run it from a checkout with `uv`? Follow the [Quickstart](docs/QUICKST
 
 | Layer | What it does | Where |
 | :-- | :-- | :-- |
-| ETL | Each script fetches one source, normalizes it and writes JSON under `data/`. `run_all_etl_orchestrator.py` runs its list of 126 entries (the 125 ETLs and the courses watcher) with 5 workers, then the data-freshness watcher. | `src/etl/` |
+| ETL | Each script fetches one source, normalizes it and writes JSON under `data/`. `run_all_etl_orchestrator.py` runs its list of 124 entries (the 123 ETLs and the courses watcher) with 5 workers, then the data-freshness watcher. | `src/etl/` |
 | Watchers | `ArxivWatcher`, `CoursesWatcher` and `DataFreshnessWatcher` keep their state under `data/watchers/` and log each change. | `src/watchers/` |
 | Dashboard | One Dash app with 21 tabs. It listens on port 7780; the container publishes it as 7777. | `src/web/dashboard/` |
 | API | FastAPI, read-only, on port 45714. | `src/api/` |
