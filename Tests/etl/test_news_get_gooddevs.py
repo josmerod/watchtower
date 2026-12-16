@@ -34,7 +34,7 @@ FEEDS = list(etl.RSS_URLS)  # what the module asks, in its order
 URLS = FEEDS
 PUBLISHED = "Thu, 27 Aug 2026 03:37:19 -0500"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["gooddevs_latest.csv", "gooddevs_latest.json"]
+NAMES = ["gooddevs_latest.json"]
 NOTHING = "Good Devs ETL read nothing"
 PAUSES_PER_DEAD_FEED = [5, 5]  # the pause before the second and the third attempt
 PAUSES_AROUND: list[float] = []  # and nothing between two feeds
@@ -638,7 +638,7 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
+    """The file of the last good run. A failed run must leave it as it is."""
     folder = root / "data" / "gooddevs"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -681,9 +681,8 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
     articles = json.loads((root / "data" / "gooddevs" / "gooddevs_latest.json").read_text(encoding="utf-8"))
     assert all(set(article) == {"title", "url", "source", "published_at", "metadata"} and article["metadata"]["api_source"] == "rss" for article in articles)
     folder = root / "data" / "gooddevs"
-    assert (folder / "gooddevs_latest.csv").read_bytes() != PREVIOUS
     (dated,) = list(folder.glob("gooddevs_2*.json"))  # the dated copy says the same as the latest one
-    assert json.loads(dated.read_text(encoding="utf-8")) == articles and len(list(folder.glob("gooddevs_2*.csv"))) == 1
+    assert json.loads(dated.read_text(encoding="utf-8")) == articles and list(folder.glob("*.csv")) == []  # the dated copy says the same as the latest one, and no CSV copy is written (T-379)
     assert sleeps == []  # a healthy run never waits
 
 
@@ -905,9 +904,7 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     directory = root / "data" / "gooddevs"
     dated_json = list(directory.glob("gooddevs_2*.json"))
     assert len(dated_json) == 1 and json.loads(dated_json[0].read_text(encoding="utf-8")) == _articles(root)
-    assert len(list(directory.glob("gooddevs_2*.csv"))) == 1
-    csv_text = (directory / "gooddevs_latest.csv").read_text(encoding="utf-8")
-    assert csv_text.startswith("title,url,source,published_at,metadata") and TITLE in csv_text
+    assert list(directory.glob("*.csv")) == []  # the CSV copy went with T-379: nothing read it
 
 
 def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
@@ -930,7 +927,7 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest
 
     etl.main()
 
-    expected = f"Error fetching {label(FIRST_FEED)} after 3 attempts: ConnectionError" if broken == "raises" else f"No entries found in RSS feed from {FIRST_FEED}"
+    expected = f"Error fetching {label(FIRST_FEED)} after 3 attempts: ConnectionError" if broken == "raises" else f"No entries found in RSS feed from {label(FIRST_FEED)}"
     assert expected in caplog.text
     (article,) = _articles(root)
     assert article["title"] == OTHER_TITLE and article["source"] == "schneier.com"  # the domain of its feed, without the www
@@ -980,3 +977,17 @@ def test_the_wrapper_names_the_type_of_the_error_and_never_its_message(monkeypat
 
     (line, *_) = [record for record in caplog.records if record.getMessage().startswith("Error in Good Devs ETL process: ")]
     assert logging.Formatter("%(message)s").format(line) == "Error in Good Devs ETL process: OSError"
+
+def test_the_log_names_a_feed_by_its_host_and_never_by_its_address(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """T-384: the lines of a good run say the host of each feed, as the fetch helper does; the address stays in the list and in the records."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+    caplog.set_level(logging.INFO, logger=etl.logger.name)
+
+    etl.main()
+
+    records = [record for record in caplog.records if record.name == etl.logger.name]
+    processing = [record.getMessage() for record in records if record.getMessage().startswith("Processing RSS feed: ")]
+    fetching = [record.getMessage() for record in records if record.getMessage().startswith("Fetching RSS feed from ")]
+    assert [message.removeprefix("Processing RSS feed: ") for message in processing] == [label(url) for url in FEEDS]
+    assert [message.removeprefix("Fetching RSS feed from ") for message in fetching] == [label(url) for url in FEEDS]
+    assert all("http" not in record.getMessage() for record in records)  # at INFO and above, a good run names no address

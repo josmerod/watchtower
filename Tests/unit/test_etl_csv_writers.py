@@ -11,7 +11,8 @@ This file reads every module of ``src/etl`` as an AST and fails on what writes a
 with its reason; a row whose writer is gone fails too. ``DataFrameETL`` keeps a default ``load`` that writes a CSV, and no module
 of ``src`` subclasses it: the last test holds it so.
 
-The module of T-384 is skipped by name and never opened. A failure says the path and the line, never the text of the line.
+Every module is read, the one of T-384 among them since it dropped its copy. A failure says the path and the line, never the text of
+the line: that module holds an address its row keeps out of every document.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from pathlib import Path
 import pytest
 
 CHECKOUT = Path(__file__).resolve().parents[2]
-NOT_WALKED = "etl/news/news_get_gooddevs.py"  # the user's row T-384: it keeps its own copy, and is never opened
 ETL = CHECKOUT / "src" / "etl"
 WRITES = {"to_csv", "writerow", "writerows"}
 MAKES_A_WRITER = {"writer", "DictWriter"}
@@ -68,7 +68,7 @@ def census() -> dict[str, list[int]]:
     """The lines that write a CSV, by module of ``src/etl``, and the number of modules read."""
     read = []
     for path in sorted(ETL.rglob("*.py")):
-        if "__pycache__" not in path.parts and path.relative_to(CHECKOUT / "src").as_posix() != NOT_WALKED:  # left out by name, before it is opened
+        if "__pycache__" not in path.parts:
             read.append((path.relative_to(CHECKOUT / "src").as_posix(), path.read_text(encoding="utf-8")))
     return len(read), {module: lines for module, text in read if (lines := writers(ast.parse(text)))}
 
@@ -90,7 +90,7 @@ def test_no_module_of_src_subclasses_the_dataframe_etl() -> None:
     subclasses = []
     for path in sorted((CHECKOUT / "src").rglob("*.py")):
         relative = path.relative_to(CHECKOUT / "src").as_posix()
-        if "__pycache__" in path.parts or relative in {NOT_WALKED, "etl/base.py"}:
+        if "__pycache__" in path.parts or relative == "etl/base.py":
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ClassDef) and any(isinstance(base, (ast.Name, ast.Attribute)) and getattr(base, "id", getattr(base, "attr", "")) == "DataFrameETL" for base in node.bases):
