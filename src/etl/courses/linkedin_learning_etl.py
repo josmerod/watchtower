@@ -114,8 +114,8 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
 
         The file is missing only before the first run that loads: the answer is then an empty list. A file that is there and cannot
         be read whole raises ``ETLError``. Until 2026-12-09 a line of warning answered an empty list, and ``load()`` went on to
-        write the file, its CSV and the file about the run with the courses of this run alone: every course of the runs before was
-        lost, and the run ended well.
+        write the file and the file about the run with the courses of this run alone (and its CSV, until T-379): every course of
+        the runs before was lost, and the run ended well.
 
         Raises:
             ETLError: The file of the run before is there and cannot be read whole.
@@ -169,18 +169,6 @@ class LinkedInLearningETL(BaseETL[dict[str, Any], LinkedInLearningCourseModel]):
             "duplicates_removed": len(all_courses) - len(final_courses),
         }
         write_json_whole(self.data_dir / "last_run_info.json", last_run)
-
-        # CSV export
-        try:
-            import pandas as pd
-
-            csv_file = self.data_dir / "linkedin_learning_courses.csv"
-            df = pd.DataFrame(final_courses)
-            if "description" in df.columns:
-                df = df.drop(columns=["description"])
-            df.to_csv(csv_file, index=False)
-        except Exception as e:
-            self.logger.debug("CSV export skipped: %s", e)
 
     # ------------------------------------------------------------------
     # Async scraping

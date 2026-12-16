@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from pathlib import Path

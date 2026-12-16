@@ -99,7 +99,7 @@ def _what_the_decoder_says(text: str) -> str:
 
 
 def test_load_with_a_file_of_the_run_before_that_cannot_be_read_ends_with_error_and_writes_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    """T-496. The load merges what the run read into the file of the run before, which was cut where a run died. Until 2026-12-09 a line of warning answered an empty list, and the load wrote the file, its CSV and the file about the run with the courses of this run alone: every course of the runs before was lost. The load ends with ``ETLError`` before anything is written: the file stays byte for byte."""
+    """T-496. The load merges what the run read into the file of the run before, which was cut where a run died. Until 2026-12-09 a line of warning answered an empty list, and the load wrote the file and the file about the run with the courses of this run alone: every course of the runs before was lost. The load ends with ``ETLError`` before anything is written: the file stays byte for byte."""
     etl = LinkedInLearningETL(max_pages=1)
     output_file = etl.data_dir / "linkedin_learning_courses.json"
     output_file.write_bytes(CUT)
@@ -112,7 +112,7 @@ def test_load_with_a_file_of_the_run_before_that_cannot_be_read_ends_with_error_
 
     assert error_text(caught.value) == f"ETLError: {reason}" and caught.value.context == {"etl_name": "linkedin_learning", "phase": "load"}
     assert output_file.read_bytes() == CUT  # the file of the run before, byte for byte: not what the run read alone
-    assert not (etl.data_dir / "linkedin_learning_courses.csv").exists() and not (etl.data_dir / "last_run_info.json").exists()
+    assert not (etl.data_dir / "last_run_info.json").exists()
     assert s.loud(caplog, etl.logger.name) == [s.Said("ERROR", reason, False)]
 
 
@@ -474,7 +474,6 @@ def test_the_run_fails_before_writing_and_the_file_of_the_run_before_stays(monke
 
     assert _file(etl) == [{"title": "In the file", "url": "https://example.com/a", "scraped_at": "2026-12-06 06:00:00"}]
     assert last_run.read_text(encoding="utf-8") == '{"timestamp": "2026-12-06T06:00:00+00:00"}'
-    assert not (etl.data_dir / "linkedin_learning_courses.csv").exists()  # ``load`` is never reached
     assert KEPT_NAME in _files(etl)
     assert s.loud(caplog, etl.logger.name) == [s.Said("WARNING", EVIDENCE, False), s.Said("ERROR", "extract failed after 1 attempt: RuntimeError", False)]
     assert "NOT-A-REAL-KEY" not in caplog.text

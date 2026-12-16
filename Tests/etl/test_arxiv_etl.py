@@ -290,22 +290,7 @@ def test_a_file_of_the_dashboard_that_cannot_be_written_fails_the_run(tmp_path, 
 
 
 def _break(monkeypatch, what: str) -> None:
-    """Make one file of the archive impossible to write, as a full disk or a value ``pandas`` refuses would."""
-    if what == "csv":
-
-        def to_csv(*args, **kwargs):
-            raise OSError("disk full")
-
-        monkeypatch.setattr(arxiv_etl.pd.DataFrame, "to_csv", to_csv)
-        return
-    if what == "frame":
-
-        def frame(*args, **kwargs):
-            raise ValueError("a frame the papers refuse")
-
-        monkeypatch.setattr(arxiv_etl.pd, "DataFrame", frame)
-        return
-
+    """Make one file of the archive impossible to write, as a full disk would."""
     names = {"dated json": None, "latest json": "latest_papers.json", "statistics": "cluster_statistics.json"}
     real_write = arxiv_etl.write_json_whole
 
@@ -323,14 +308,13 @@ def _break(monkeypatch, what: str) -> None:
     [
         ("dated json", r"The archive papers_\d{8}_\d{6}\.json was not written \(OSError\)"),
         ("latest json", r"The archive latest_papers\.json was not written \(OSError\)"),
-        ("csv", r"The archive papers_\d{8}_\d{6}\.csv was not written \(OSError\)\nThe archive latest_papers\.csv was not written \(OSError\)"),
-        ("frame", r"The archive papers_\d{8}_\d{6}\.csv was not written \(ValueError\)\nThe archive latest_papers\.csv was not written \(ValueError\)"),
         ("statistics", r"The archive cluster_statistics\.json was not written \(OSError\)"),
     ],
 )
 def test_an_archive_file_that_cannot_be_written_is_said_and_the_run_goes_on(tmp_path, monkeypatch, caplog, what, said):
     """Nothing under ``output/`` and ``processed/`` has a reader, so the dashboard gets its files all the same. Until 2026-12-06 the
-    error was an error line; and a frame ``pandas`` could not build also cost the file of the dashboard, which came after it."""
+    error was an error line; and while the CSV copies were written (until T-379, 2026-12-16), a frame ``pandas`` could not build
+    also cost the file of the dashboard, which came after it."""
     etl = _etl_for_load(tmp_path)
     _break(monkeypatch, what)
     with caplog.at_level(logging.INFO, logger="test.arxiv_etl"):
@@ -341,7 +325,7 @@ def test_an_archive_file_that_cannot_be_written_is_said_and_the_run_goes_on(tmp_
 
 
 def test_a_good_run_writes_the_dashboard_files_and_the_archive(tmp_path, caplog):
-    """Eleven whole files for the dashboard, the dated JSON and its latest twin, both CSVs and the statistics, and nothing is said."""
+    """Eleven whole files for the dashboard, the dated JSON and its latest twin and the statistics, and nothing is said."""
     etl = _etl_for_load(tmp_path)
     with caplog.at_level(logging.INFO, logger="test.arxiv_etl"):
         etl.load(PAPERS)
@@ -353,7 +337,6 @@ def test_a_good_run_writes_the_dashboard_files_and_the_archive(tmp_path, caplog)
     dated = list((etl.output_dir / "json").glob("papers_*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == PAPERS
     assert json.loads((etl.output_dir / "json" / "latest_papers.json").read_text(encoding="utf-8")) == PAPERS
-    assert len(list((etl.output_dir / "csv").glob("*.csv"))) == 2
-    assert "A. Author" in (etl.output_dir / "csv" / "latest_papers.csv").read_text(encoding="utf-8")
+    assert not (etl.output_dir / "csv").exists()  # the copies nobody read left with T-379
     assert (etl.output_dir.parent / "processed" / "cluster_statistics.json").exists()
     assert _said(caplog) == []
