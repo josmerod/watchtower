@@ -1,6 +1,6 @@
 """Good Devs (``news_get_gooddevs``): the feeds are asked for with ``requests`` and read by ``feedparser`` from bytes (T-374).
 
-Thirty-three feeds of tech authors are combined into one output. Until the change ``feedparser.parse`` made the request
+Thirty-two feeds of tech authors are combined into one output. Until the change ``feedparser.parse`` made the request
 itself, and it raises for neither an HTTP error nor a connection never made: a dead feed came back as a feed without
 entries, and nothing held a timeout on the socket. Now a failed request is logged with its cause (the HTTP status, or the
 class of the exception: never the address) and is worth another attempt when it is a connection error, a timeout, a 429 or a
@@ -47,7 +47,7 @@ HOPELESS_REQUESTS = [requests.exceptions.TooManyRedirects, requests.exceptions.I
 
 
 def label(url: str) -> str:
-    """What names the feed in the log of the module: its host (thirty-three feeds, one host each)."""
+    """What names the feed in the log of the module: its host (thirty-two feeds, one host each)."""
     return urlsplit(url).hostname or "?"
 
 
@@ -71,7 +71,7 @@ def _link(url: str, story: str) -> str:
     return f"https://{label(url)}/{story}/"
 
 
-# Three feeds of thirty-three, in a known order; every other one holds a story of its own (``DOCUMENTS``). The first declares
+# Three feeds of thirty-two, in a known order; every other one holds a story of its own (``DOCUMENTS``). The first declares
 # no encoding, so the character set comes from the answer's Content-Type, and its first link is relative, so it is completed
 # from where the document came from; its first story has an author and a tag, its second neither. The third repeats the title
 # of that second story under another link: the module keeps a story once, under the first feed that gave it.
@@ -235,13 +235,6 @@ GOLDEN = [
         "blog.jgc.org",
         "Thu, 27 Aug 2026 03:37:19 -0500",
         {"api_source": "rss", "article_id": "https://blog.jgc.org/a-story/", "author": "blog.jgc.org", "tags": [], "feed_source": "blog.jgc.org"},
-    ],
-    [
-        "Story of www.reddit.com",
-        "https://www.reddit.com/a-story/",
-        "reddit.com",
-        "Thu, 27 Aug 2026 03:37:19 -0500",
-        {"api_source": "rss", "article_id": "https://www.reddit.com/a-story/", "author": "reddit.com", "tags": [], "feed_source": "www.reddit.com"},
     ],
     [
         "Story of martinfowler.com",
@@ -469,13 +462,6 @@ GOLDEN_FIRST_FEED_DEAD = [
         "blog.jgc.org",
         "Thu, 27 Aug 2026 03:37:19 -0500",
         {"api_source": "rss", "article_id": "https://blog.jgc.org/a-story/", "author": "blog.jgc.org", "tags": [], "feed_source": "blog.jgc.org"},
-    ],
-    [
-        "Story of www.reddit.com",
-        "https://www.reddit.com/a-story/",
-        "reddit.com",
-        "Thu, 27 Aug 2026 03:37:19 -0500",
-        {"api_source": "rss", "article_id": "https://www.reddit.com/a-story/", "author": "reddit.com", "tags": [], "feed_source": "www.reddit.com"},
     ],
     [
         "Story of martinfowler.com",
@@ -906,7 +892,7 @@ def _articles(root: Path) -> list[dict[str, Any]]:
 
 
 def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
-    """The first feed gives one article, the other thirty-two nothing: the article is saved as before."""
+    """The first feed gives one article, the other thirty-one nothing: the article is saved as before."""
     _serve(monkeypatch, DEFAULT, **{FIRST_FEED: _Answer(_rss(_item(TITLE, LINK, author="Brian Krebs", tags=("breach",), guid=GUID)))})
 
     etl.main()
@@ -953,7 +939,7 @@ def test_one_feed_failing_is_logged_and_the_others_are_saved(monkeypatch: pytest
 
 
 def test_the_cause_of_a_run_that_read_nothing_names_the_number_of_feeds_asked(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The number is counted, not typed (T-381): until now the message said thirty-three feeds, whatever the module held."""
+    """The number is counted, not typed (T-381): until now the message said thirty-two feeds, whatever the module held."""
     _serve(monkeypatch, DEFAULT)
     monkeypatch.setattr(etl, "RSS_URLS", ["https://a.example/feed", "https://b.example/feed"])
 

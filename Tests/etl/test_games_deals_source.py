@@ -112,7 +112,6 @@ def test_a_read_feed_rewrites_the_three_files(feeds, tmp_path: Path) -> None:
     assert [(bundle["title"], bundle["price"], bundle["games"], bundle["currency"]) for bundle in bundles] == [("Two tiers", 12.3, ["Alpha", "Beta"], "EUR")]
 
     assert [giveaway["title"] for giveaway in _records(tmp_path, "giveaways")] == ["Live one"]  # the expired one is skipped
-    assert (tmp_path / "data" / "games" / "giveaways.csv").exists()
     assert not list((tmp_path / "data" / "games").glob("*.partial"))
 
 
@@ -206,8 +205,8 @@ def test_a_giveaways_answer_that_is_not_the_feed_fails_the_run_and_keeps_the_pre
     assert excinfo.value.code == 1  # the scheduler counts an unreadable feed as failed
     assert "Giveaways RSS feed read nothing" in caplog.text
     assert previous.read_bytes() == PREVIOUS  # byte-identical
-    # The two other feeds were read and saved; nothing was written for giveaways: no empty file, no csv, no .partial
-    assert _names(games) == sorted(before + ["bundles.csv", "bundles.json", "deals.csv", "deals.json"])
+    # The two other feeds were read and saved; nothing was written for giveaways: no empty file, no .partial
+    assert _names(games) == sorted(before + ["bundles.json", "deals.json"])
     assert [deal["title"] for deal in _records(tmp_path, "deals")] == ["Cheap", "Pricey"]
 
 
@@ -353,7 +352,6 @@ def test_a_failed_request_is_named_by_the_type_of_its_error_and_never_by_its_mes
     assert all("example.invalid" not in line for line in lines)  # the address the message of the exception carries
     assert all(feed not in line for line in lines for feed in LIVE)  # the address that was asked
     assert (games / f"{name}.json").read_bytes() == PREVIOUS  # the previous file, byte for byte
-    assert not (games / f"{name}.csv").exists()
     assert [url for url, _headers in feeds["calls"]] == [etl.DEALS_RSS, etl.BUNDLES_RSS, etl.GIVEAWAYS_RSS]  # a failed feed stops no other
     for other in SAID_AS:
         if other != name:
@@ -481,7 +479,7 @@ def test_the_line_of_a_serialisation_that_failed_names_the_class_of_an_error_who
     def cannot_serialise(self, *args, **options):
         raise TypeError(f"cannot serialise a frame read from {MADE_UP_ERROR}")
 
-    monkeypatch.setattr(etl.pd.DataFrame, "to_csv", cannot_serialise)
+    monkeypatch.setattr(etl.pd.DataFrame, "to_json", cannot_serialise)
     caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
     assert etl._save(etl.pd.DataFrame([{"title": "A"}]), "bundles") is False

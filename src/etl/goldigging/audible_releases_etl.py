@@ -15,7 +15,6 @@ import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
-import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
@@ -273,7 +272,6 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
             return
 
         json_file = self.output_dir / "audible_releases_latest.json"
-        csv_file = self.output_dir / "audible_releases_latest.csv"
 
         try:
             write_json_whole(json_file, data)
@@ -285,12 +283,6 @@ class AudibleReleasesETL(BaseETL[dict[str, Any], dict[str, Any]]):
             # ends the run, and the file of the run before stays as it is.
             self.logger.error(f"Failed creating JSON: {error_text(e)}")
             raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept", etl_name=self.name, phase="load") from e
-
-        try:
-            df = pd.DataFrame(data)
-            df.to_csv(csv_file, index=False, encoding="utf-8")
-        except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            self.logger.error(f"Failed creating CSV: {error_text(e)}")
 
 
 if __name__ == "__main__":

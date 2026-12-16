@@ -1862,16 +1862,9 @@ def _gumroad_a_product_whose_data_cannot_be_parsed(monkeypatch: pytest.MonkeyPat
 
 
 def _gumroad_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The load cannot write its JSON file: its CSV is written all the same, as before."""
+    """The load cannot write its JSON file."""
     etl = a_scraper_under(monkeypatch, where)
     monkeypatch.setattr(gumroad, "write_json_whole", fails_with(mistake))
-    etl.load([a_product(etl)])
-
-
-def _gumroad_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The load wrote its JSON file and cannot write its CSV."""
-    etl = a_scraper_under(monkeypatch, where)
-    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
     etl.load([a_product(etl)])
 
 
@@ -1895,7 +1888,6 @@ GUMROAD_QUOTED = [
     Quoted(id="gumroad-a-product-that-cannot-be-transformed", stage=_gumroad_a_product_that_cannot_be_transformed, level="ERROR", line="Error transforming product 0-1"),
     Quoted(id="gumroad-a-product-whose-data-cannot-be-parsed", stage=_gumroad_a_product_whose_data_cannot_be_parsed, level="ERROR", line="Error parsing product data for 0-1"),
     Quoted(id="gumroad-a-json-file-that-cannot-be-written", stage=_gumroad_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving JSON file"),
-    Quoted(id="gumroad-a-csv-file-that-cannot-be-written", stage=_gumroad_a_csv_file_that_cannot_be_written, level="ERROR", line="Error saving CSV file"),
 ]
 
 GUMROAD_DECODER = [
@@ -1912,22 +1904,14 @@ def a_release() -> dict[str, Any]:
 
 
 def _audible_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The load cannot write its JSON file: its CSV is written all the same, as before."""
+    """The load cannot write its JSON file."""
     monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
     monkeypatch.setattr(audible, "write_json_whole", fails_with(mistake))
     audible.AudibleReleasesETL(max_pages=3).load([a_release()])
 
 
-def _audible_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The load wrote its JSON file and cannot write its CSV."""
-    monkeypatch.setattr(etl_base, "get_settings", lambda: _Settings(where))
-    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
-    audible.AudibleReleasesETL(max_pages=3).load([a_release()])
-
-
 AUDIBLE_QUOTED = [
     Quoted(id="audible-a-json-file-that-cannot-be-written", stage=_audible_a_json_file_that_cannot_be_written, level="ERROR", line="Failed creating JSON"),
-    Quoted(id="audible-a-csv-file-that-cannot-be-written", stage=_audible_a_csv_file_that_cannot_be_written, level="ERROR", line="Failed creating CSV"),
 ]
 
 # DeepLearningAI: four lines. Three are reached by a stage that is made to raise, one of them with a ``KeyError``, the local class its
@@ -1976,12 +1960,6 @@ def _deeplearningai_a_course_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch
     return a_scraper_of_a_catalog(monkeypatch, where).extract_course_info(SimpleNamespace(find=fails_with(mistake)), None)
 
 
-def _deeplearningai_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The catalog was written as JSON, and its CSV cannot be: the save ends well, as before."""
-    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
-    a_scraper_of_a_catalog(monkeypatch, where).save_courses([A_COURSE])
-
-
 def _deeplearningai_the_file_of_the_last_run_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
     """The catalog was written as JSON, and the file of the last run cannot be: the error comes out, as before, and the script exits 1."""
     monkeypatch.setattr(deeplearningai, "write_json_whole", fails_with(mistake))
@@ -1997,7 +1975,6 @@ def _deeplearningai_props_that_are_not_json(monkeypatch: pytest.MonkeyPatch, whe
 DEEPLEARNINGAI_QUOTED = [
     Quoted(id="deeplearningai-props-that-cannot-be-read", stage=_deeplearningai_props_that_cannot_be_read, level="WARNING", line="Error extracting track props", kind=KeyError),
     Quoted(id="deeplearningai-a-course-that-cannot-be-read", stage=_deeplearningai_a_course_that_cannot_be_read, level="ERROR", line="Error extracting course info"),
-    Quoted(id="deeplearningai-a-csv-file-that-cannot-be-written", stage=_deeplearningai_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save courses to CSV"),
     Quoted(id="deeplearningai-the-file-of-the-last-run-that-cannot-be-written", stage=_deeplearningai_the_file_of_the_last_run_that_cannot_be_written, level="ERROR", line="Error saving courses"),
 ]
 
@@ -2005,25 +1982,18 @@ DEEPLEARNINGAI_DECODER = [
     pytest.param(Quoted(id="deeplearningai-props-that-are-not-json", stage=_deeplearningai_props_that_are_not_json, level="WARNING", line="Error extracting track props"), "Not JSON: the properties of a course, made for this file", id="deeplearningai-props-that-are-not-json"),
 ]
 
-# Scavenging: three lines, and each names a file by its path. Two are reached by a stage that is made to raise; one catches the error of
+# Scavenging: two lines, and each names a file by its path. One is reached by a stage that is made to raise; the other catches the error of
 # the decoder alone.
 
 
 AN_ENTRY = {"title": "One entry made for this file", "link": "https://example.invalid/t/1", "published": "2026-12-01"}  # at a made-up address
 THE_ENTRIES_JSON = "courses_rss_entries.json"
-THE_ENTRIES_CSV = "courses_rss_entries.csv"
 
 
 def _scavenging_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The entries cannot be written as JSON: their CSV is written all the same, as before."""
+    """The entries cannot be written as JSON."""
     monkeypatch.setattr(scavenging, "write_json_whole", fails_with(mistake))
-    scavenging._write_output([AN_ENTRY], where / THE_ENTRIES_JSON, where / THE_ENTRIES_CSV)
-
-
-def _scavenging_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The entries were written as JSON, and cannot be as CSV."""
-    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
-    scavenging._write_output([AN_ENTRY], where / THE_ENTRIES_JSON, where / THE_ENTRIES_CSV)
+    scavenging._write_output([AN_ENTRY], where / THE_ENTRIES_JSON)
 
 
 def _scavenging_a_configuration_that_is_not_json(monkeypatch: pytest.MonkeyPatch, where: Path, document: str) -> dict:
@@ -2035,17 +2005,16 @@ def _scavenging_a_configuration_that_is_not_json(monkeypatch: pytest.MonkeyPatch
 
 SCAVENGING_QUOTED = [
     Quoted(id="scavenging-a-json-file-that-cannot-be-written", stage=_scavenging_a_json_file_that_cannot_be_written, level="ERROR", line="Error writing JSON to ", said=lambda text, where: [f"Error writing JSON to {where / THE_ENTRIES_JSON}: {text}"]),
-    Quoted(id="scavenging-a-csv-file-that-cannot-be-written", stage=_scavenging_a_csv_file_that_cannot_be_written, level="ERROR", line="Error writing CSV to ", said=lambda text, where: [f"Error writing CSV to {where / THE_ENTRIES_CSV}: {text}"]),
 ]
 
 SCAVENGING_DECODER = [
     pytest.param(Quoted(id="scavenging-a-configuration-that-is-not-json", stage=_scavenging_a_configuration_that_is_not_json, level="ERROR", line="Invalid JSON in ", said=lambda text, where: [f"Invalid JSON in {where / 'scavenging.json'}: {text}"]), "{ not json: made for this file", id="scavenging-a-configuration-that-is-not-json"),
 ]
 
-# Pluralsight: seven lines. One is at DEBUG, in the reading of a page over the hits the search layer answers (a line at DEBUG may name an
+# Pluralsight: six lines. One is at DEBUG, in the reading of a page over the hits the search layer answers (a line at DEBUG may name an
 # address elsewhere, so the addresses of a row are looked for at WARNING and above, as everywhere in this file). One says the course of a
 # hit whose fields cannot be read, one the ask of a page that failed, one the transform, one the file of the run before (by class, the
-# error of the decoder among them: it has a row of the decoder too), and two end the save, the last with the error raised again.
+# error of the decoder among them: it has a row of the decoder too), and one ends the save, with the error raised again.
 
 A_RAW_COURSE = {"title": "A course made for this file", "url": ADDRESS, "provider": "Pluralsight"}  # at a made-up address, the key included
 
@@ -2134,12 +2103,6 @@ def _pluralsight_a_file_of_the_run_before_that_is_not_json(monkeypatch: pytest.M
     assert (etl.output_dir / "pluralsight_courses.json").read_text(encoding="utf-8") == document  # the file stays as it was
 
 
-def _pluralsight_a_csv_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
-    """The courses were saved as JSON, and their CSV cannot be: the run ends well, as before."""
-    monkeypatch.setattr("pandas.DataFrame.to_csv", fails_with(mistake))
-    a_pluralsight_etl_under(monkeypatch, where).load([a_course()])
-
-
 def _pluralsight_a_json_file_that_cannot_be_written(monkeypatch: pytest.MonkeyPatch, where: Path, mistake: BaseException) -> None:
     """The courses cannot be saved as JSON: the error comes out, as before, and the run fails."""
     monkeypatch.setattr(pluralsight, "write_json_whole", fails_with(mistake))
@@ -2153,7 +2116,6 @@ PLURALSIGHT_QUOTED = [
     Quoted(id="pluralsight-a-page-that-cannot-be-asked", stage=_pluralsight_a_page_that_cannot_be_asked, level="ERROR", line="Error extracting page ", said=lambda text, where: [f"Error extracting page 1: {text}"]),  # one page: the ask of the page, said by its number
     Quoted(id="pluralsight-a-course-that-cannot-be-transformed", stage=_pluralsight_a_course_that_cannot_be_transformed, level="WARNING", line="Error transforming course data"),
     Quoted(id="pluralsight-a-file-of-the-run-before-that-cannot-be-read", stage=_pluralsight_a_file_of_the_run_before_that_cannot_be_read, level="ERROR", line=UNREAD_FILE, said=lambda text, where: [f"{UNREAD_FILE} ({text}): the run ends here and leaves the file as it is"]),  # as the line of Gumroad (T-493): the reading is the helper's
-    Quoted(id="pluralsight-a-csv-file-that-cannot-be-written", stage=_pluralsight_a_csv_file_that_cannot_be_written, level="WARNING", line="Could not save to CSV"),
     Quoted(id="pluralsight-a-json-file-that-cannot-be-written", stage=_pluralsight_a_json_file_that_cannot_be_written, level="ERROR", line="Error saving courses"),
 ]
 

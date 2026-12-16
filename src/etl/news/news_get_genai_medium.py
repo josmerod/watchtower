@@ -2,7 +2,7 @@
 
 This module retrieves articles related to Generative AI, LLMs, and related
 topics from various Medium RSS feeds. The fetched data is then
-processed and saved into JSON and CSV files.
+processed and saved into a JSON file.
 
 The feeds are asked for with ``requests`` and handed to ``feedparser`` as bytes
 (T-374). Until then ``feedparser.parse`` made the request itself, and it raises
@@ -242,16 +242,9 @@ def main():
         write_json_whole(output_file, processed_articles)
         logger.debug(f"Saved JSON data to {output_file}")
 
-        # Also save as CSV for easier viewing
-        csv_file = os.path.join(output_dir, "medium_genai.csv")
-        import pandas as pd
+        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file}")
 
-        pd.DataFrame(processed_articles).to_csv(csv_file, index=False)
-        logger.debug(f"Saved CSV data to {csv_file}")
-
-        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
-
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in Medium Generative AI ETL process: {type(e).__name__}")
         raise

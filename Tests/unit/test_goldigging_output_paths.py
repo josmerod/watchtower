@@ -84,7 +84,6 @@ def test_audible_releases_writes_canonical_only(fake_root):
 
     out_dir = fake_root / "data" / "audible_releases" / "output"
     assert (out_dir / "audible_releases_latest.json").is_file()
-    assert (out_dir / "audible_releases_latest.csv").is_file()
     records = json.loads((out_dir / "audible_releases_latest.json").read_text(encoding="utf-8"))
     assert records[0]["title"] == "Audiobook"
     assert not (fake_root / "data" / "scavenging").exists()
@@ -118,7 +117,6 @@ def test_viajeros_piratas_writes_canonical_only(fake_root):
 
     out_dir = fake_root / "data" / "viajeros_piratas" / "output"
     assert (out_dir / "viajeros_piratas_deals.json").is_file()
-    assert (out_dir / "viajeros_piratas_deals.csv").is_file()
     records = json.loads((out_dir / "viajeros_piratas_deals.json").read_text(encoding="utf-8"))
     assert records[0]["title"] == "Hotel Maldivas"
     # No scavenging-format copy anymore.
@@ -139,7 +137,6 @@ def test_gumroad_writes_canonical_only(fake_root):
 
     out_dir = fake_root / "data" / "gumroad_scraper" / "output"
     assert (out_dir / "gumroad_free_products.json").is_file()
-    assert (out_dir / "gumroad_free_products.csv").is_file()
     records = json.loads((out_dir / "gumroad_free_products.json").read_text(encoding="utf-8"))
     assert records[0]["name"] == "Free Ebook"
     assert not (fake_root / "data" / "scavenging").exists()
@@ -177,7 +174,6 @@ def test_rss_aggregator_writes_canonical_only(tmp_path, monkeypatch):
     out_dir = tmp_path / "data" / "goldigging_scavenging" / "output"
     aggregated = out_dir / "courses_rss_entries.json"
     assert aggregated.is_file()
-    assert (out_dir / "courses_rss_entries.csv").is_file()
     records = json.loads(aggregated.read_text(encoding="utf-8"))
     assert records[0]["category"] == "courses"
     assert records[0]["source"] == "ipt"

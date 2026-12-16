@@ -632,7 +632,7 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
         return models
 
     def load(self, data: list[ValenciaEvent]) -> None:
-        """Save events to JSON and CSV files."""
+        """Save events to a JSON file."""
         if not data:
             self.logger.info("No data to load")
             return
@@ -652,16 +652,6 @@ class ValenciaEventsETL(BaseETL[dict, ValenciaEvent]):
             save_stamps(self.output_dir / STAMPS_FILE, update_stamps(self._stamps, self._fresh_ids, self._run_now), self._run_now)
             self._write_source_status(data_dicts)
             self._log_totals(data_dicts)
-
-        # Save CSV
-        try:
-            import pandas as pd
-
-            csv_file = self.output_dir / "valencia_events.csv"
-            pd.DataFrame(data_dicts).to_csv(csv_file, index=False, encoding="utf-8")
-            self.logger.info(f"Saved CSV to {csv_file}")
-        except ImportError:
-            self.logger.warning("Pandas not available, skipping CSV export")
 
     def _write_source_status(self, data_dicts: list[dict[str, Any]]) -> None:
         """Write how every source fared and why, with the events of the file that come from it."""

@@ -9,7 +9,6 @@ Usage:
 
 Output:
     - JSON file: data/news/techcrunch_latest.json
-    - CSV file: data/news/techcrunch_latest.csv
 """
 
 import os
@@ -333,7 +332,7 @@ def _extract_company_mentions(text: str) -> list[str]:
 
 
 def save_techcrunch_entries(entries: list[dict[str, Any]]) -> None:
-    """Saves TechCrunch RSS feed entries to JSON and CSV in the data/news directory.
+    """Saves TechCrunch RSS feed entries to JSON in the data/news directory.
 
     Args:
         entries: List of TechCrunch RSS entry dictionaries.
@@ -351,45 +350,17 @@ def save_techcrunch_entries(entries: list[dict[str, Any]]) -> None:
 
     # Save timestamped files
     json_file = os.path.join(output_dir, f"techcrunch_{timestamp}.json")
-    csv_file = os.path.join(output_dir, f"techcrunch_{timestamp}.csv")
 
     # Save latest files (overwrite)
     latest_json = os.path.join(output_dir, "techcrunch_latest.json")
-    latest_csv = os.path.join(output_dir, "techcrunch_latest.csv")
 
     # Save JSON files
     write_json_whole(json_file, entries)
 
     write_json_whole(latest_json, entries)
 
-    # Save CSV files
-    if entries:
-        import csv
-
-        # Flatten complex fields for CSV
-        csv_entries = []
-        for entry in entries:
-            csv_entry = entry.copy()
-            # Convert lists to comma-separated strings
-            if isinstance(csv_entry.get("categories"), list):
-                csv_entry["categories"] = ", ".join(csv_entry["categories"])
-            if isinstance(csv_entry.get("industry_focus"), list):
-                csv_entry["industry_focus"] = ", ".join(csv_entry["industry_focus"])
-            if isinstance(csv_entry.get("company_mentioned"), list):
-                csv_entry["company_mentioned"] = ", ".join(csv_entry["company_mentioned"])
-            csv_entries.append(csv_entry)
-
-        fieldnames = csv_entries[0].keys() if csv_entries else []
-
-        # Save both timestamped and latest CSV files
-        for csv_path in [csv_file, latest_csv]:
-            with open(csv_path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(csv_entries)
-
-    logger.info(f"Saved {len(entries)} TechCrunch entries to {json_file} and {csv_file}")
-    logger.info(f"Latest files updated: {latest_json} and {latest_csv}")
+    logger.info(f"Saved {len(entries)} TechCrunch entries to {json_file}")
+    logger.info(f"Latest files updated: {latest_json}")
 
 
 def main():

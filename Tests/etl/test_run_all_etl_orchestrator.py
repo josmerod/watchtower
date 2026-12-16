@@ -31,7 +31,7 @@ import run_all_etl_orchestrator as orch
 
 def test_every_registered_script_exists() -> None:
     """No dead entries: every path in ETL_SCRIPTS must exist on disk."""
-    assert len(orch.ETL_SCRIPTS) >= 126  # 126 with the two keyed NewsAPI modules (T-407); was 124, and 98 after the RapidAPI mock went (T-204)
+    assert len(orch.ETL_SCRIPTS) >= 124  # 124 with the ADHD publications ETL (T-360) and NewsAPI's ETL of the base class (T-407) out of the cycle; was 126 with them, 124, and 98 after the RapidAPI mock went (T-204)
     missing = [s for s in orch.ETL_SCRIPTS if not (REPO_ROOT / s).exists()]
     assert missing == [], f"registered but missing on disk: {missing}"
 
@@ -140,6 +140,14 @@ def test_the_adhd_locations_maqueta_is_not_listed() -> None:
     assert "src/etl/neurodivergent/adhd_friendly_locations_etl.py" not in orch.ETL_SCRIPTS
 
 
+def test_the_adhd_publications_etl_is_not_listed() -> None:
+    """adhd_publications_etl.py left the cycle on the user's decision (T-360): it read the whole history set of a PubMed query every
+    cycle, for a dormant tab. The module stays on disk, out of the cycle; relist it together with the consumer of its output.
+    """
+    assert "src/etl/adhd/adhd_publications_etl.py" not in orch.ETL_SCRIPTS
+    assert (REPO_ROOT / "src/etl/adhd/adhd_publications_etl.py").exists()
+
+
 def test_dead_product_hunt_etl_is_gone() -> None:
     """The GraphQL-with-token ETL answered "No products fetched" every cycle (no token) and its RSS fallback read an Atom feed as RSS (T-132).
 
@@ -150,18 +158,18 @@ def test_dead_product_hunt_etl_is_gone() -> None:
     assert "src/etl/news/news_get_producthunt_radar.py" in orch.ETL_SCRIPTS
 
 
-NEWSAPI_SCRIPTS = {
+KEYED_SCRIPTS = {
     "src/etl/news/news_get_newsapi.py": "raw/newsapi/newsapi_latest.json",
-    "src/etl/expanded/newsapi_etl.py": "newsapi_expanded/output/newsapi_latest.json",
     "src/etl/ai_platforms/replicate_models_etl.py": "ai_platforms/replicate_trending_latest.json",
 }
 
 
 def test_the_keyed_scripts_are_listed_and_their_outputs_are_read() -> None:
-    """T-407: the two NewsAPI ETLs and Replicate's trending run in the cycle now that the user sets their keys.
+    """T-407: NewsAPI's ETL and Replicate's trending run in the cycle now that the user sets their keys.
 
     Each skips itself with one line while its key is unset, and each output has its reader: the News tab shows the file of
-    news_get_newsapi.py, and the freshness watcher watches all three — each with "requires", so a keyless installation
+    news_get_newsapi.py, the Tech Radar a column with the models of Replicate (Tests/unit/test_tech_radar_sources.py
+    ties it to this script), and the freshness watcher watches both — each with "requires", so a keyless installation
     never alarms. Hashnode's ETL and its models were retired in T-508 (its GraphQL API needed a paid plan since
     2026-05-13 and nothing reads its output).
     """
@@ -171,11 +179,24 @@ def test_the_keyed_scripts_are_listed_and_their_outputs_are_read() -> None:
     assert not (REPO_ROOT / "src/etl/expanded/hashnode_etl.py").exists()
     assert not (REPO_ROOT / "src/models/hashnode.py").exists()
     watched = {entry["path"]: entry for entry in SOURCE_FILES}
-    for script, path in NEWSAPI_SCRIPTS.items():
+    for script, path in KEYED_SCRIPTS.items():
         assert script in orch.ETL_SCRIPTS
         assert watched[path]["requires"] == path  # no key, no file, no entry in the assessment
     assert Path(NEWS_SOURCES_CONFIG["newsapi"]["path"]).as_posix().split("/data/")[-1] == "raw/newsapi/newsapi_latest.json"  # under the session's data root
     assert any(entry["key"] == "newsapi" and entry["path"] == "raw/newsapi/newsapi_latest.json" and entry["content_date"] == "published_at" for entry in SOURCE_FILES)
+
+
+def test_the_newsapi_etl_of_the_base_class_stays_out_of_the_cycle() -> None:
+    """T-407, the user's answer of 2026-12-16: with a key both NewsAPI ETLs asked the API for the same and spent the quota twice.
+
+    The one that stays is ``news_get_newsapi.py``, which the News tab reads. The module of the base class stays on disk; its
+    output has no writer and no row in the freshness watcher.
+    """
+    from src.watchers.data_freshness_watcher import SOURCE_FILES
+
+    assert "src/etl/expanded/newsapi_etl.py" not in orch.ETL_SCRIPTS
+    assert (REPO_ROOT / "src/etl/expanded/newsapi_etl.py").exists()
+    assert not any(entry["key"] == "newsapi_expanded" or entry["path"].startswith("newsapi_expanded/") for entry in SOURCE_FILES)
 
 
 def test_the_dead_game_feeds_are_gone_and_the_keyed_trackers_are_listed() -> None:

@@ -5,6 +5,9 @@ The server got an empty feed from every one of the 39 subreddits between
 cycle for no posts. No network here: the feed fetcher is replaced.
 
 Since 2026-11-30 (T-154) the list holds only the subreddits a consumer reads.
+Since T-260 (2026-12-16, the user's decision) that consumer is the freshness
+watcher alone: no tab, no search and no route of the API reads a file of the
+ETL, and it stays in the cycle on purpose (Tests/unit/test_reddit_hidden.py).
 
 A run that reads nothing ends with an error and saves nothing (T-362 / T-363);
 one that read some feeds saves theirs.
@@ -25,8 +28,8 @@ import requests
 
 from src.etl.news import reddit_oauth
 from src.etl.news import reddit_unified_etl as reddit
-from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG, get_item_dedupe_key
-from src.web.dashboard.components import tech_radar_tab
+from src.services.data_loader import get_item_dedupe_key
+from src.watchers.data_freshness_watcher import SOURCE_FILES
 
 FEEDS = list(reddit.SUBREDDITS_CONFIG)
 
@@ -61,9 +64,9 @@ REMOVED_SUBREDDITS = (
     "sysadmin",
 )
 
-# What reads the ETL's files, by name under data/reddit_unified/. A radar source reads one "file" or several "files".
-GARDEN_FILES = {Path(cfg["path"]).name for cfg in KNOWLEDGE_SOURCES_CONFIG.values() if "reddit_unified" in Path(cfg["path"]).parts}
-RADAR_FILES = {Path(name).name for source in tech_radar_tab.RADAR_SOURCES for name in ([source["file"]] if "file" in source else source["files"]) if name.startswith("reddit_unified/")}
+# What reads the ETL's files, by name under data/reddit_unified/: the rows of the freshness watcher. The garden and the
+# radar read four and two of them until T-260.
+WATCHER_FILES = {Path(entry["path"]).name for entry in SOURCE_FILES if entry["path"].startswith("reddit_unified/")}
 
 
 @pytest.fixture()
@@ -125,11 +128,11 @@ def test_the_removed_subreddits_stay_out() -> None:
 
 
 def test_the_xteink_readers_post_into_their_own_category_file() -> None:
-    """T-133: r/xteinkereader, r/XTEINK and r/xteinkHax share the «XTeink» subtab of the garden with the firmware releases."""
+    """T-133: r/xteinkereader, r/XTEINK and r/xteinkHax land in one category file, which the freshness watcher reads (the «XTeink» subtab of the garden shared it until T-260)."""
     group = {name for name, config in reddit.SUBREDDITS_CONFIG.items() if config["category"] == "xteink"}
 
     assert group == {"xteinkereader", "XTEINK", "xteinkHax"}
-    assert "reddit_xteink_latest.json" in GARDEN_FILES
+    assert "reddit_xteink_latest.json" in WATCHER_FILES
 
 
 def test_a_group_has_a_category_and_at_most_a_pagination_flag() -> None:
@@ -138,23 +141,22 @@ def test_a_group_has_a_category_and_at_most_a_pagination_flag() -> None:
     assert all(set(config) <= {"category", "pagination"} for config in reddit.SUBREDDITS_CONFIG.values())
 
 
-def test_every_subreddit_ends_in_a_file_someone_reads() -> None:
-    """A group nobody reads is only wait time (T-154): each feed lands in its category file for the garden, or in its own file for the radar."""
+def test_every_subreddit_ends_in_a_file_the_watcher_reads() -> None:
+    """A group nobody reads is only wait time (T-154). Since T-260 the panel reads none of them and the ETL stays in the cycle on the user's decision: each feed at least lands in a file the freshness watcher reads."""
     for name, config in reddit.SUBREDDITS_CONFIG.items():
         written = {f"reddit_{config['category']}_latest.json", f"{name}_latest.json"}
-        assert written & (GARDEN_FILES | RADAR_FILES), f"r/{name} ends in a file nothing reads: {sorted(written)}"
+        assert written & WATCHER_FILES, f"r/{name} ends in a file nothing reads: {sorted(written)}"
 
 
-def test_every_reddit_file_of_the_garden_and_the_radar_is_still_written() -> None:
-    """The other way round: trimming the list may not leave a reader without its feeds."""
-    written = {f"reddit_{config['category']}_latest.json" for config in reddit.SUBREDDITS_CONFIG.values()} | {f"{name}_latest.json" for name in FEEDS}
+def test_every_reddit_file_the_watcher_reads_is_still_written() -> None:
+    """The other way round: trimming the list may not leave the watcher without its file."""
+    written = {f"reddit_{config['category']}_latest.json" for config in reddit.SUBREDDITS_CONFIG.values()} | {f"{name}_latest.json" for name in FEEDS} | {"reddit_unified_latest.json"}
 
-    assert GARDEN_FILES | RADAR_FILES <= written
-    assert GARDEN_FILES == {"reddit_tech_latest.json", "reddit_opensource_latest.json", "reddit_news_latest.json", "reddit_xteink_latest.json"}
-    assert RADAR_FILES == {"SelfHosted_latest.json", "homelab_latest.json"}
+    assert WATCHER_FILES == {"SelfHosted_latest.json", "homelab_latest.json", "reddit_tech_latest.json", "reddit_opensource_latest.json", "reddit_news_latest.json", "reddit_xteink_latest.json", "reddit_unified_latest.json"}
+    assert WATCHER_FILES <= written
 
 
-def test_a_good_run_writes_the_files_the_garden_and_the_radar_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_good_run_writes_the_files_the_watcher_reads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """One file per subreddit, one per category and the combined one — and no category file of a group that is gone."""
     (tmp_path / "data" / "reddit_unified").mkdir(parents=True)
     monkeypatch.setattr(reddit, "get_project_root", lambda: tmp_path)
@@ -652,8 +654,8 @@ def test_a_group_the_api_refuses_is_fetched_through_rss_and_only_that_one(monkey
     assert len(warnings) == 1 and "HTTP 403" in warnings[0] and "r/hypeurls" in warnings[0] and "r/XTEINK" in warnings[0]
 
 
-def test_the_files_of_a_json_run_feed_the_garden_the_radar_and_the_api(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, tmp_path: Path) -> None:
-    """The records change shape (the API's), the files do not: every reader opens the names it opened before."""
+def test_the_files_of_a_json_run_keep_the_shape_of_their_records(monkeypatch: pytest.MonkeyPatch, waits: list[float], no_state: None, credentials: None, tmp_path: Path) -> None:
+    """The records change shape (the API's), the files do not. No tab reads them since T-260: the two readers below are given the files by hand, as a tab that brought the sources back would."""
     from src.api.routers import _load_and_process_items
     from src.web.dashboard.components.knowledge_garden_tab import KnowledgeGardenRepository
 
@@ -667,21 +669,17 @@ def test_the_files_of_a_json_run_feed_the_garden_the_radar_and_the_api(monkeypat
 
     folder = tmp_path / "data" / "reddit_unified"
     written = {path.name for path in folder.iterdir() if path.name.endswith("_latest.json")}
-    assert written >= GARDEN_FILES | RADAR_FILES  # every file the garden and the radar open, the XTeink one included
+    assert written >= WATCHER_FILES  # every file the freshness watcher reads, the XTeink one included
 
-    # The garden's «XTeink» subtab opens this exact file
+    # A repository of the garden, given the XTeink file
     items = KnowledgeGardenRepository(str(folder / "reddit_xteink_latest.json"), "Reddit XTeink").get()
     assert {item["subreddit"] for item in items} == {name for name, config in reddit.SUBREDDITS_CONFIG.items() if config["category"] == "xteink"}
     assert all(item["source_display_name"] == "Reddit XTeink" and item["_kg_sort"].year == 2026 for item in items)
 
-    # The public API
+    # The loader of the public API, given a config entry
     api_items = _load_and_process_items({"reddit_tech": {"path": str(folder / "reddit_tech_latest.json"), "name": "Reddit Tech"}})
     assert len(api_items) == 6 * len(OAUTH_POSTS) and all(item.source == "Reddit Tech" for item in api_items)
     assert all(item.published_at and item.published_at.startswith("2026-10-31") for item in api_items)
-
-    # The radar's community pulse: its line out of the score and the comments, as the dead JSON fetcher's records gave it
-    homelab = json.loads((folder / "homelab_latest.json").read_text(encoding="utf-8"))
-    assert tech_radar_tab._normalize_article(dict(homelab[0]))["summary"] == "⬆ 42 · 💬 3 · r/homelab"
 
 
 # --- The lines of the module name the type of an error, never its message (T-397) ---

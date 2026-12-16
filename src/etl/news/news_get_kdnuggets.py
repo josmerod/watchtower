@@ -25,7 +25,6 @@ Usage:
 
 Output:
     - JSON file: data/kdnuggets/kdnuggets.json
-    - CSV file: data/kdnuggets/kdnuggets.csv
 """
 
 import os
@@ -362,15 +361,8 @@ def main():
         write_json_whole(snapshot_file, processed_articles)
         logger.debug(f"Saved timestamped snapshot to {snapshot_file}")
 
-        # Also save as CSV for easier viewing
-        csv_file = os.path.join(output_dir, "kdnuggets.csv")
-        import pandas as pd
-
-        pd.DataFrame(processed_articles).to_csv(csv_file, index=False)
-        logger.debug(f"Saved CSV data to {csv_file}")
-
-        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file}")
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in KDnuggets ETL process: {type(e).__name__}")
         raise

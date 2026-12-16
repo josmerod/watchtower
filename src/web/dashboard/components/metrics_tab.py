@@ -38,8 +38,9 @@ _FRESHNESS_STYLES = {
 
 _MONTHS = MONTHS_ES  # the tab's name for the one table of the months (``constants.months.MONTHS_ES``); Tests/unit/test_metrics_language.py reads it
 
-# The state of a source's last run, as the loader writes it and as the table says it.
-STATUS_ES = {"success": "Correcta", "failed": "Fallida", "unknown": "Sin datos"}
+# The state of a source's last run, as the loader writes it and as the table says it. ``unknown`` is a source with a history of runs and no
+# row in the latest aggregate: it was left out of it on purpose (T-372), so the table says that and not that it holds no data (T-385).
+STATUS_ES = {"success": "Correcta", "failed": "Fallida", "unknown": "No agregada"}
 
 ERROR_DETAILS_HINT = "Pulsa una fila de la tabla para ver los detalles de sus errores."
 

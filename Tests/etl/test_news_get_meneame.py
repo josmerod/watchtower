@@ -35,7 +35,7 @@ FEEDS = {"general": "https://www.meneame.net/rss", "tecnologia": "https://www.me
 URLS = list(FEEDS.values())
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["meneame_general_latest.csv", "meneame_general_latest.json", "meneame_tecnologia_latest.csv", "meneame_tecnologia_latest.json"]
+NAMES = ["meneame_general_latest.json", "meneame_tecnologia_latest.json"]
 NOTHING = "Meneame ETL read nothing"
 PAUSES_PER_DEAD_FEED = [5, 5]  # the pause before the second and the third attempt
 PAUSES_AROUND: list[float] = []  # and nothing between two feeds
@@ -206,7 +206,7 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 def _previous(root: Path) -> Path:
-    """The four files of the last good run, two per feed. A failed run must leave every one as it is."""
+    """The two files of the last good run, one per feed. A failed run must leave every one as it is."""
     folder = root / "data" / "meneame"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -246,7 +246,7 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
         articles = json.loads(latest.read_text(encoding="utf-8"))
         assert all(set(article) == {"title", "url", "source", "published_at", "metadata"} and article["metadata"]["api_source"] == "rss" for article in articles)
         (dated,) = list(latest.parent.glob(f"meneame_{feed}_2*.json"))  # the dated copy says the same as the latest one
-        assert dated.read_text(encoding="utf-8") == latest.read_text(encoding="utf-8") and dated.with_suffix(".csv").exists()
+        assert dated.read_text(encoding="utf-8") == latest.read_text(encoding="utf-8")
     assert sleeps == []  # a healthy run never waits
 
 
@@ -467,7 +467,7 @@ def test_one_failed_feed_does_not_fail_the_run(monkeypatch: pytest.MonkeyPatch, 
     assert [(record[0], record[1], record[3]) for record in saved(root)["general"]] == [("A link", "https://www.meneame.net/story/a", "general")]
     (dated,) = [path for path in folder.glob("meneame_general_2*") if path.suffix == ".json"]
     assert dated.name != "meneame_general_latest.json" and dated.read_text(encoding="utf-8") == (folder / "meneame_general_latest.json").read_text(encoding="utf-8")
-    assert (folder / "meneame_tecnologia_latest.json").read_bytes() == PREVIOUS and (folder / "meneame_tecnologia_latest.csv").read_bytes() == PREVIOUS
+    assert (folder / "meneame_tecnologia_latest.json").read_bytes() == PREVIOUS
     assert not list(folder.glob("meneame_tecnologia_2*"))
 
 
@@ -492,7 +492,7 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         }
         (dated,) = list(folder.glob(f"meneame_{feed}_2*.json"))
         assert dated.read_text(encoding="utf-8") == latest.read_text(encoding="utf-8")
-        assert len(list(folder.glob(f"meneame_{feed}_*"))) == 4  # the dated and the latest file, in JSON and in CSV
+        assert len(list(folder.glob(f"meneame_{feed}_*"))) == 2  # the dated copy and the latest file
 
 
 def test_the_json_files_are_written_as_utf8(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

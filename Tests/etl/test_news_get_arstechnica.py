@@ -185,9 +185,7 @@ def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.Monkey
     )
     (dated,) = [path for path in folder.iterdir() if path.name.startswith("arstechnica_2") and path.suffix == ".json"]
     assert json.loads(dated.read_text(encoding="utf-8")) == saved  # the dated copy of the run
-    latest_csv = (folder / "arstechnica_latest.csv").read_bytes()
-    assert latest_csv != PREVIOUS and latest_csv.startswith(b"source,source_category,title,link,published,summary,author,categories,guid,fetched_at,platform,content_type,language,region")
-    assert len(list(folder.iterdir())) == 4 and sleeps == []  # two JSON files, two CSV files; a healthy run never waits
+    assert len(list(folder.iterdir())) == 2 and sleeps == []  # the dated copy and the latest file; a healthy run never waits
 
 
 def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

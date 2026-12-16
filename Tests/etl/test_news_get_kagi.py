@@ -19,7 +19,6 @@ import json
 import logging
 import os
 import socket
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -269,12 +268,11 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 def _previous(root: Path) -> Path:
-    """The twelve files of the last good run, one JSON and one CSV per category. A failed run must leave every one as it is; returns ``data/``."""
+    """The six JSON files of the last good run, one per category. A failed run must leave every one as it is; returns ``data/``."""
     for category in FEEDS:
         folder = root / "data" / f"kagi_{category}"
         folder.mkdir(parents=True)
-        for suffix in ("json", "csv"):
-            (folder / f"kagi_{category}.{suffix}").write_bytes(PREVIOUS)
+        (folder / f"kagi_{category}.json").write_bytes(PREVIOUS)
     return root / "data"
 
 
@@ -284,7 +282,7 @@ def _files(folder: Path) -> dict[str, bytes]:
 
 
 def _assert_kept(folder: Path) -> None:
-    assert _files(folder) == {f"kagi_{category}/kagi_{category}.{suffix}": PREVIOUS for category in FEEDS for suffix in ("json", "csv")}  # nothing else was written
+    assert _files(folder) == {f"kagi_{category}/kagi_{category}.json": PREVIOUS for category in FEEDS}  # nothing else was written
 
 
 def saved(root: Path) -> dict[str, list[list[Any]]]:
@@ -319,7 +317,6 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
     for category in FEEDS:
         articles = json.loads((root / "data" / f"kagi_{category}" / f"kagi_{category}.json").read_text(encoding="utf-8"))
         assert all(set(article) == {"title", "url", "source", "published_at", "category", "description", "metadata"} and article["metadata"]["api_source"] == "kagi_rss" for article in articles)
-        assert (root / "data" / f"kagi_{category}" / f"kagi_{category}.csv").read_bytes() != PREVIOUS
     assert sleeps == [1.0] * len(URLS)  # the pause after each feed, and nothing else
 
 
@@ -520,7 +517,7 @@ def _one_entry(url: str) -> _Answer:
 
 
 def test_one_feed_that_cannot_be_read_costs_that_feed_alone(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
-    """The other feeds are saved and the run ends well; the two files of the one that cannot be read stay as they were."""
+    """The other feeds are saved and the run ends well; the file of the one that cannot be read stays as it was."""
     folder = _previous(root)
     dead = FEEDS["ai"]
     _serve(monkeypatch, _one_entry(URLS[0]), **({url: _one_entry(url) for url in URLS} | {dead: requests.exceptions.ConnectionError("the wire was cut")}))
@@ -528,9 +525,8 @@ def test_one_feed_that_cannot_be_read_costs_that_feed_alone(monkeypatch: pytest.
     etl.main()
 
     files = _files(folder)
-    assert len(files) == 2 * len(FEEDS)  # nothing else was written
-    for suffix in ("json", "csv"):
-        assert files[f"kagi_ai/kagi_ai.{suffix}"] == PREVIOUS
+    assert len(files) == len(FEEDS)  # nothing else was written
+    assert files["kagi_ai/kagi_ai.json"] == PREVIOUS
     assert set(saved(root)) == set(FEEDS) - {"ai"}
 
 
@@ -550,8 +546,7 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         "description": "A summary",
     }
     assert {key: value for key, value in article["metadata"].items() if key != "processed_at"} == {"api_source": "kagi_rss", "feed_category": "ai", "author": "", "tags": []}
-    assert (folder / "kagi_ai.csv").read_text(encoding="utf-8").startswith("title,url,source,published_at,category,description,metadata")
-    assert sorted(_files(root / "data")) == sorted(f"kagi_{category}/kagi_{category}.{suffix}" for category in FEEDS for suffix in ("json", "csv"))
+    assert sorted(_files(root / "data")) == sorted(f"kagi_{category}/kagi_{category}.json" for category in FEEDS)
 
 
 def test_a_json_file_that_cannot_be_written_fails_the_run_and_keeps_the_previous_files(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
@@ -573,29 +568,6 @@ def test_a_json_file_that_cannot_be_written_fails_the_run_and_keeps_the_previous
 
     assert "Error saving Kagi business articles to JSON: OSError" in caplog.text  # the line that names the file is kept, with the type of the error alone (T-397)
     _assert_kept(folder)  # nothing was written: the run stopped at its first file
-
-
-def test_a_csv_file_that_cannot_be_written_ends_the_run_after_the_json_was_saved(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
-    """Nothing in the repository reads the CSV copy, but its JSON is written by then: a run that leaves it unwritten is half done and ends with the cause (T-381). Until now the failure was logged and the run ended well."""
-    import pandas as pd
-
-    def refusing_to_csv(self, *args, **kwargs):
-        raise OSError("disk full")
-
-    folder = _previous(root)
-    _serve(monkeypatch, _one_entry(URLS[0]))
-    monkeypatch.setattr(pd.DataFrame, "to_csv", refusing_to_csv)
-    caplog.set_level(logging.ERROR, logger=etl.logger.name)
-
-    with pytest.raises(OSError, match="disk full"):
-        etl.main()
-
-    assert [record.getMessage() for record in caplog.records if "articles to CSV" in record.getMessage()] == [
-        "Error saving Kagi business articles to CSV: OSError"
-    ]  # the first category that cannot be saved ends the run, with the type of the error alone (T-397)
-    files = _files(folder)
-    assert json.loads(files["kagi_business/kagi_business.json"])[0]["title"] == "One entry"  # the JSON of that category is saved
-    assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # its CSV, and every file of the other categories, stay as they were
 
 
 def test_a_json_write_that_fails_midway_keeps_the_previous_file_and_leaves_no_temporary_file(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
@@ -678,22 +650,6 @@ def test_processed_at_is_a_stamp_in_utc(monkeypatch: pytest.MonkeyPatch, root: P
         assert moment.utcoffset() == timedelta(0), f"{category}: {article['metadata']['processed_at']}"
 
 
-def test_a_csv_copy_that_cannot_be_written_because_pandas_is_missing_ends_the_run(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
-    """pandas is a declared dependency: without it the environment is broken. Until now a warning said so and the run ended well, its JSON written and its copies not."""
-    folder = _previous(root)
-    _serve(monkeypatch, _one_entry(URLS[0]))
-    monkeypatch.setitem(sys.modules, "pandas", None)  # from now on ``import pandas`` raises ImportError
-    caplog.set_level(logging.ERROR, logger=etl.logger.name)
-
-    with pytest.raises(ImportError):
-        etl.main()
-
-    assert "Error saving Kagi business articles to CSV: ModuleNotFoundError" in caplog.text  # the type of the error alone (T-397): what the import raises
-    files = _files(folder)
-    assert files["kagi_business/kagi_business.json"] != PREVIOUS  # the JSON of that category is saved
-    assert all(content == PREVIOUS for name, content in files.items() if name != "kagi_business/kagi_business.json")  # and nothing else is written
-
-
 def test_a_feed_whose_first_entry_is_titled_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
     """No title says a challenge (T-392): an answer that is a feed, by its status and its content type, is read. Until now the first
     4,000 bytes of the document were searched for "<title>Just a moment", and a feed whose channel or first entry began so was
@@ -750,25 +706,6 @@ def test_the_line_of_a_json_file_that_cannot_be_written_names_the_type_of_the_er
         etl.main()
 
     assert _error_lines(caplog) == ["Error saving Kagi business articles to JSON: OSError", "Error in Kagi RSS ETL process: OSError"]
-    assert not any(MARK in record.getMessage() for record in caplog.records)
-
-
-def test_the_line_of_a_csv_file_that_cannot_be_written_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float], caplog: pytest.LogCaptureFixture) -> None:
-    """The line interpolated the error of the write. It names its type: the message quotes the path of the file (T-397)."""
-    import pandas as pd
-
-    def refusing_to_csv(self: Any, *args: Any, **kwargs: Any) -> None:
-        raise OSError(MARK)
-
-    _previous(root)
-    _serve(monkeypatch, _one_entry(URLS[0]))
-    monkeypatch.setattr(pd.DataFrame, "to_csv", refusing_to_csv)
-    caplog.set_level(logging.ERROR, logger=etl.logger.name)
-
-    with pytest.raises(OSError):
-        etl.main()
-
-    assert _error_lines(caplog) == ["Error saving Kagi business articles to CSV: OSError", "Error in Kagi RSS ETL process: OSError"]
     assert not any(MARK in record.getMessage() for record in caplog.records)
 
 

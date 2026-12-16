@@ -208,24 +208,16 @@ def main():
             # Process articles
             processed_articles = process_meneame_articles(articles)
 
-            # Save processed data as JSON and CSV
+            # Save processed data as JSON
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             json_file = os.path.join(output_dir, f"meneame_{feed_type}_{timestamp}.json")
             write_json_whole(json_file, processed_articles)
             latest_json = os.path.join(output_dir, f"meneame_{feed_type}_latest.json")
             write_json_whole(latest_json, processed_articles)
 
-            # Also save CSV for easier viewing
-            csv_file = os.path.join(output_dir, f"meneame_{feed_type}_{timestamp}.csv")
-            import pandas as pd
+            logger.info(f"Saved {len(processed_articles)} processed articles for {feed_type} to {json_file}")
 
-            pd.DataFrame(processed_articles).to_csv(csv_file, index=False)
-            latest_csv = os.path.join(output_dir, f"meneame_{feed_type}_latest.csv")
-            pd.DataFrame(processed_articles).to_csv(latest_csv, index=False)
-
-            logger.info(f"Saved {len(processed_articles)} processed articles for {feed_type} to {json_file} and {csv_file}")
-
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in Meneame ETL process: {type(e).__name__}")
         raise

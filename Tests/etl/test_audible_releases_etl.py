@@ -379,7 +379,7 @@ def test_a_page_that_fails_to_load_ends_the_reading_with_its_error(etl, monkeypa
 
 
 def test_through_the_base_class_a_run_whose_page_fails_ends_with_error_and_the_file_of_the_run_before_stays(etl, monkeypatch, caplog: pytest.LogCaptureFixture):
-    """T-494. The base class asks the reading again three times, and each attempt dies at the same page. The run ends with ``ETLError``: ``load()`` is never reached, so the file of the run before stays byte for byte and no CSV is written, and the summary of the run says it failed."""
+    """T-494. The base class asks the reading again three times, and each attempt dies at the same page. The run ends with ``ETLError``: ``load()`` is never reached, so the file of the run before stays byte for byte, and the summary of the run says it failed."""
     etl.served[1] = _page(SPANISH)
     asked = refusing_the_second_page(etl, monkeypatch, a_refused_page())
     previous = etl.output_dir / "audible_releases_latest.json"
@@ -390,7 +390,7 @@ def test_through_the_base_class_a_run_whose_page_fails_ends_with_error_and_the_f
 
     assert error_text(caught.value) == "ETLError: ETL process 'audible_releases' failed: HTTPError 503"
     assert asked == [1, 2] * (etl.max_retries + 1)  # every attempt reads from the first page and ends at the second
-    assert previous.read_bytes() == PREVIOUS_FILE and not (etl.output_dir / "audible_releases_latest.csv").exists()
+    assert previous.read_bytes() == PREVIOUS_FILE
     assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
     assert json.loads((etl.output_dir / "run_summary_latest.json").read_text(encoding="utf-8"))["success"] is False
     assert KEY not in caplog.text and THE_ADDRESS not in caplog.text

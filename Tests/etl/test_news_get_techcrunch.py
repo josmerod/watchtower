@@ -173,7 +173,6 @@ def test_a_feed_with_one_entry_is_saved_as_before(root: Path, monkeypatch: pytes
     assert first["summary"] == "A plain summary." and first["platform"] == "techcrunch" and saved[-1]["source_category"] == "ai"
     dated = list((root / "data" / "news").glob("techcrunch_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
-    assert (root / "data" / "news" / "techcrunch_latest.csv").is_file()
 
 
 def test_one_feed_failing_is_logged_and_the_others_are_saved(root: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -289,7 +288,7 @@ def test_a_json_write_that_fails_halfway_leaves_no_half_file(root: Path, monkeyp
     was writing, half a dated copy or the latest file gone.
 
     Each now goes to a temporary file next to it that then replaces it: a file is either the previous one or the whole new one, the run
-    fails with the error of the disk, and the temporary file goes (T-381). The CSV copies are still written in place.
+    fails with the error of the disk, and the temporary file goes (T-381).
     """
     _serve(monkeypatch)
     _run_out_of_space(monkeypatch, writes_before=0 if failing == "the dated copy" else 1)

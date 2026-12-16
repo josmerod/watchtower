@@ -339,7 +339,6 @@ def test_the_run_reads_every_page_once_and_prices_in_batches(monkeypatch: pytest
     assert [(r["title"], r["discount_pct"]) for r in records] == [("Overcooked!® - オーバークック 王国のフルコース", 70), ("モンスターハンターワイルズ", 25), ("スーパーボンバーマン コレクション Nintendo Switch 2 Edition", 20)]
     assert all(r["first_detected_at"] == NOW == r["last_seen_at"] for r in records)
     assert all(isinstance(r["base_price"], int) and isinstance(r["sale_price"], int) for r in records)  # whole yen
-    assert (root / "data" / "games" / f"{eshop.OUTPUT_NAME}.csv").exists()
     assert not list((root / "data" / "games").glob("*.partial"))
 
 
@@ -1306,7 +1305,6 @@ def test_the_run_reads_the_selection_then_the_page_of_each_game(monkeypatch: pyt
         ("Little Nightmares III Deluxe Edition", 60.0, 24.99, 58),
     ]
     assert all(r["first_detected_at"] == NOW == r["last_seen_at"] and r["sale_end"] == "2026-11-28" for r in records)
-    assert (root / "data" / "games" / f"{keys.OUTPUT_NAME}.csv").exists()
     assert not list((root / "data" / "games").glob("*.partial"))
 
 

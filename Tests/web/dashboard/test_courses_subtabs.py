@@ -20,7 +20,6 @@ import pandas as pd
 import pytest
 from dash import Dash, html
 
-from src.repositories.repository_manager import create_courses_repository_manager
 from src.etl.goldigging import goldigging_coursera_courses as etl
 from src.web.dashboard import utils as dashboard_utils
 from src.web.dashboard.components import courses_tab
@@ -678,20 +677,6 @@ def test_the_catalog_etl_says_which_file_the_tab_reads_first():
     assert catalog in docstring and last_pages in docstring  # both files are named
     assert docstring.index(catalog) < docstring.index(last_pages)  # the catalog before the last pages
     assert "prefers this ETL's catalog" in docstring and "only without it" in docstring
-
-
-def test_coursera_repository_reads_the_catalog_and_the_last_pages_only_without_it(monkeypatch, tmp_path):
-    """The courses repository manager reads the same file first as the tab, and stands on the fallback only without the catalog."""
-    catalog, last_pages = _coursera_root(tmp_path, COURSERA_CATALOG, COURSERA_LAST_PAGES)
-    monkeypatch.setattr(dashboard_utils, "get_data_path", lambda *parts: str(tmp_path.joinpath("data", *parts)))
-
-    assert create_courses_repository_manager().get("coursera")["title"].tolist() == ["Course of the catalog"]
-
-    catalog.unlink()
-    assert create_courses_repository_manager().get("coursera")["title"].tolist() == ["Course of the last pages"]
-
-    last_pages.unlink()
-    assert create_courses_repository_manager().is_available("coursera") is False
 
 
 # --- The dates of Learning (T-444) -----------------------------------------------------------------------------

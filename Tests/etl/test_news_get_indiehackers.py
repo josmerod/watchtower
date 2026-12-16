@@ -480,19 +480,17 @@ def test_a_page_that_is_not_the_list_fails_the_fetch_too(monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize(("page", "posts", "kept_text"), DESIGNS)
-def test_script_exits_with_0_and_writes_json_and_csv(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path, page, posts, kept_text):
+def test_script_exits_with_0_and_writes_json(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path, page, posts, kept_text):
     _serve(monkeypatch, _Response(page()))
 
     assert _run_as_script(indiehackers) == 0
     assert no_waits == []
 
     folder = isolated_output / "data" / "indie_hackers"
-    assert sorted(path.name for path in folder.iterdir()) == ["posts.csv", "posts.json"]
+    assert sorted(path.name for path in folder.iterdir()) == ["posts.json"]
     written = json.loads((folder / "posts.json").read_text(encoding="utf-8"))
     assert [(post["title"], post["published_at"], post["author"]) for post in written] == [(title, published, author) for title, author, _, _, published in posts]
-    csv_text = (folder / "posts.csv").read_text(encoding="utf-8")
-    assert csv_text.startswith("title,url,source,published_at,description,author,metadata")
-    assert kept_text in csv_text  # the letters of the page survive the CSV too
+    assert kept_text in (folder / "posts.json").read_text(encoding="utf-8")  # the letters of the page survive the file too
 
 
 def test_script_exits_with_1_and_writes_nothing_when_the_page_is_not_the_list(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):

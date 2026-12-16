@@ -12,8 +12,8 @@ Madrid's (``Tests.etl.clocks``), because the zone of the machine that runs the t
 What a run keeps under data/coursera/debug/ (T-449): the HTML of a page that lists no course, the evidence of the failure,
 and nothing else. Every run used to save the HTML and a screenshot of its first page there, and said so at INFO.
 
-What the three broad handlers say of the error (the rule of T-397, as of T-410): the listing whose extraction fails, the CSV that could not be
-written and the save that failed. Their lines said the exception as it came, and the exception of a request quotes the address that was asked, key
+What the two broad handlers say of the error (the rule of T-397, as of T-410): the listing whose extraction fails and the save that
+failed. Their lines said the exception as it came, and the exception of a request quotes the address that was asked, key
 included. They say what ``error_text`` keeps: the class of the error, and the message only of a local one.
 
 The logger is named by the path of its module, as every script of the cycle is since T-388: ``CourseraCoursesETL`` was a name by hand (T-378).
@@ -48,9 +48,8 @@ LAUNCH_ERROR = PlaywrightError("Executable doesn't exist at /nowhere/chrome.exe"
 EMPTY_GRID = "<html><body><div class='catalog-grid__results'></div></body></html>"
 MAINTENANCE = "<html><body><h1>We will be back soon</h1></body></html>"
 
-# What a good run left: a failed run must leave the three files as they are, and add nothing next to them.
+# What a good run left: a failed run must leave the two files as they are, and add nothing next to them.
 PREVIOUS_CATALOG = b'[{"title": "Yesterday Course", "url": "https://www.classcentral.com/course/yesterday/", "scraped_at": "2026-12-04T06:00:00.000000"}]'
-PREVIOUS_CSV = b"title,url\nYesterday Course,https://www.classcentral.com/course/yesterday/\n"
 PREVIOUS_LAST_RUN = b'{"timestamp": "2026-12-04T06:00:00.000000", "courses_count": 1, "new_courses_added": 1, "duplicates_removed": 0}'
 
 
@@ -217,10 +216,9 @@ def _saved(root: Path) -> dict[str, bytes]:
 
 
 def _previous_run(root: Path) -> dict[str, bytes]:
-    """The three files a good run left; the same dictionary is what a failed run must leave."""
+    """The two files a good run left; the same dictionary is what a failed run must leave."""
     (root / OUTPUT).mkdir(parents=True)
     (root / OUTPUT / "coursera_courses.json").write_bytes(PREVIOUS_CATALOG)
-    (root / OUTPUT / "coursera_courses.csv").write_bytes(PREVIOUS_CSV)
     (root / OUTPUT / "last_run_info.json").write_bytes(PREVIOUS_LAST_RUN)
     return _saved(root)
 
@@ -233,7 +231,7 @@ def _catalog_as_saved(root: Path) -> list[dict]:
 
 
 def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """A page with courses: the run ends, and the catalog, the run's record and the CSV hold them as they always did."""
+    """A page with courses: the run ends, and the catalog and the run's record hold them as they always did."""
     site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course"), _course("zeta", "Zeta Course"))})
 
     run_coroutine(etl.main_async(max_pages=1))
@@ -243,7 +241,7 @@ def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch,
     assert all(course["scraped_at"] for course in saved)
     last_run = json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))
     assert last_run["new_courses_added"] == 2 and datetime.fromisoformat(last_run["timestamp"]).tzinfo is not None  # the time of the run, with its zone
-    assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
+    assert set(_saved(root)) == {"coursera_courses.json", "last_run_info.json"}
     assert site.visited == [0, 1]  # the cookie visit, then the one page asked for
 
 
@@ -273,7 +271,7 @@ def test_a_run_where_every_page_loads_saves_nothing_under_debug(monkeypatch: pyt
     assert _debug_files(root) == [] and not (root / OUTPUT / "debug").exists()
     assert site.screenshots == []  # no screenshot of a page that loads
     assert not [record.getMessage() for record in caplog.records if record.getMessage().startswith("Saved debug info")]  # and the line that said so is gone
-    assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
+    assert set(_saved(root)) == {"coursera_courses.json", "last_run_info.json"}
 
 
 def test_a_page_that_lists_no_course_keeps_its_html_and_says_so_at_warning(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -367,7 +365,7 @@ def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monke
         run_coroutine(etl.main_async(max_pages=2))
 
     assert site.visited == [0, 1]
-    assert _saved(root) == previous  # the catalog, its CSV and the record of the last good run
+    assert _saved(root) == previous  # the catalog and the record of the last good run
     assert _debug_files(root) == ["page_1_failed.html"]  # what the browser got, for a look, and the only file there
     assert (root / OUTPUT / "debug" / "page_1_failed.html").read_text(encoding="utf-8") == page
     assert site.screenshots == []
@@ -414,10 +412,10 @@ def test_a_failed_write_fails_the_run_and_leaves_the_previous_catalog(monkeypatc
     with pytest.raises(OSError, match="No space left on device"):
         run_coroutine(etl.main_async(max_pages=1))
 
-    assert _saved(root) == previous  # the catalog of the last good run, its CSV and its record; no temporary file left
+    assert _saved(root) == previous  # the catalog of the last good run and its record; no temporary file left
 
 
-# --- What the three broad handlers say of the error ---
+# --- What the two broad handlers say of the error ---
 
 
 # An address with a key in its query string, as the message of a failed request repeats it. Both are made up for these tests.
@@ -472,27 +470,6 @@ def test_a_listing_whose_extraction_fails_is_left_out_and_its_line_names_the_typ
 
     assert course is None
     assert _lines_starting_with(caplog, "Error extracting course info: ") == [("ERROR", f"Error extracting course info: {said}")]
-    _nothing_of_the_address(caplog)
-
-
-@pytest.mark.parametrize(("refusal", "kind", "said"), REFUSALS)
-def test_a_csv_that_cannot_be_written_is_one_line_naming_the_type_of_the_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, refusal, kind: type[Exception], said: str) -> None:
-    """The CSV is a convenience beside the catalog: when it cannot be written, the catalog and the record of the run are already there and the run
-    ends well. The WARNING said the exception as it came; it says what ``error_text`` keeps."""
-    import pandas as pd
-
-    def refuse(*args: object, **kwargs: object) -> None:
-        raise refusal()
-
-    monkeypatch.setattr(pd.DataFrame, "to_csv", refuse)
-    caplog.set_level(logging.DEBUG, logger=etl.logger.name)
-
-    _scraper(tmp_path).save_courses([_a_listing()])
-
-    assert [course["title"] for course in json.loads((tmp_path / "coursera_courses.json").read_text(encoding="utf-8"))] == ["Alpha Course"]  # the catalog was written before the CSV
-    assert (tmp_path / "last_run_info.json").exists() and not (tmp_path / "coursera_courses.csv").exists()
-    assert _lines_starting_with(caplog, "Could not save courses to CSV: ") == [("WARNING", f"Could not save courses to CSV: {said}")]
-    assert _lines_starting_with(caplog, "Error saving courses: ") == []  # the save itself did not fail
     _nothing_of_the_address(caplog)
 
 

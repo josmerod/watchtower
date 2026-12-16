@@ -35,7 +35,7 @@ FEEDS = {"tldr.tech/tech": "https://tldr.tech/api/rss/tech", "tldr.tech/ai": "ht
 URLS = list(FEEDS.values())
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["tldr_news.csv", "tldr_news.json"]
+NAMES = ["tldr_news.json"]
 NOTHING = "TLDR ETL read nothing"
 PAUSES_PER_DEAD_FEED = [5, 5]  # the pause before the second and the third attempt
 PAUSES_AROUND: list[float] = []  # and it adds nothing between two feeds
@@ -179,7 +179,7 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
+    """The file of the last good run. A failed run must leave it as it is."""
     folder = root / "data" / "tldr"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -208,7 +208,7 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
     articles = json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))
     assert all(set(article) == {"title", "url", "published_at", "source", "summary", "metadata"} and article["metadata"]["api_source"] == "tldr_rss" for article in articles)
     folder = root / "data" / "tldr"
-    assert (folder / "tldr_news.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+    assert sorted(path.name for path in folder.iterdir()) == NAMES
     assert sleeps == []  # a healthy run never waits
 
 
@@ -436,7 +436,7 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         "summary": "A summary",
     }
     assert set(first["metadata"]) == {"api_source", "processed_at"} and first["metadata"]["api_source"] == "tldr_rss"
-    assert (folder / "tldr_news.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+    assert sorted(path.name for path in folder.iterdir()) == NAMES
 
 
 def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

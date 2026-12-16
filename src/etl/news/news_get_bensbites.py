@@ -8,7 +8,6 @@ Usage:
 
 Output:
     - JSON file: data/bensbites/bensbites_news.json
-    - CSV file: data/bensbites/bensbites_news.csv
 
 The newsletter lives on Substack. Until the 2026-11-27 this script scraped
 ``news.bensbites.com/trending`` with Playwright: that page stopped loading in April 2026 and
@@ -139,15 +138,9 @@ def main() -> bool:
         output_file = os.path.join(output_dir, "bensbites_news.json")
         write_json_whole(output_file, issues)
         logger.info(f"Saved {len(issues)} issues to {output_file}")
-
-        csv_file = os.path.join(output_dir, "bensbites_news.csv")
-        import pandas as pd
-
-        pd.DataFrame(issues).to_csv(csv_file, index=False)
-        logger.debug(f"Saved CSV data to {csv_file}")
         return True
 
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in Ben's Bites ETL process: {type(e).__name__}")
         return False

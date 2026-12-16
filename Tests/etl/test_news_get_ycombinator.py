@@ -34,7 +34,7 @@ LIST_URL = f"{API}/topstories.json"
 STORY_TIME = 1767229200
 STORY = {"id": 1, "title": "Show HN: A link", "url": "https://example.com/a", "time": STORY_TIME, "score": 42, "descendants": 7, "by": "alice"}
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["hackernews.csv", "hackernews.json"]
+NAMES = ["hackernews.json"]
 
 
 class _Response:
@@ -71,7 +71,7 @@ def _api(monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any]) -> _Session:
 
 
 def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
+    """The file of the last good run. A failed run must leave it as it is."""
     folder = root / "data" / "hackernews"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -168,7 +168,7 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
         "author": "alice",
     }
     assert no_waits == [0.05]  # the pause after a story
-    assert (folder / "hackernews.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+    assert sorted(path.name for path in folder.iterdir()) == NAMES
 
 
 def test_the_publication_date_names_the_instant_of_the_story_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, no_waits: list[float]) -> None:

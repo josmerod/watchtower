@@ -173,7 +173,7 @@ def test_main_keeps_the_previous_file_when_nothing_arrives(tmp_path: Path, monke
     assert json.loads(previous.read_text(encoding="utf-8")) == [{"title": "the issue of yesterday"}]
 
 
-def test_script_exits_with_0_and_writes_json_and_csv(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):
+def test_script_exits_with_0_and_writes_json(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):
     monkeypatch.setattr(bensbites.requests, "get", lambda url, **kwargs: _Response(BENSBITES_FEED.encode("utf-8")))
 
     assert _run_as_script(bensbites) == 0
@@ -181,9 +181,6 @@ def test_script_exits_with_0_and_writes_json_and_csv(monkeypatch: pytest.MonkeyP
     folder = isolated_output / "data" / "bensbites"
     issues = json.loads((folder / "bensbites_news.json").read_text(encoding="utf-8"))
     assert [issue["title"] for issue in issues] == ISSUE_TITLES
-    csv_text = (folder / "bensbites_news.csv").read_text(encoding="utf-8")
-    assert csv_text.startswith("title,url,source,published_at,description,metadata")
-    assert "It’s not me, it’s you" in csv_text
 
 
 MARK = "https://www.example.com/feeds/marker-of-the-message/"  # what the message of an exception may quote: an address

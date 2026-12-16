@@ -52,7 +52,6 @@ ARTICLE_COLLECTIONS: list[dict[str, Any]] = [
     {"files": ["kdnuggets/kdnuggets.json"], "source": "KDnuggets"},
     {"files": ["cloud_updates/cloud_updates_latest.json"], "source": "Cloud Updates"},
     {"files": ["selfhosted/selfhosted_latest.json"], "source": "Self-Hosted"},
-    {"files": ["reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json"], "source": "Reddit Pulse"},
     {"files": ["news/unraid_forums_latest.json"], "source": "Unraid Forums"},
     {"files": ["infoq/infoq_news.json"], "source": "InfoQ"},
     {"files": ["thenewstack/thenewstack_news.json"], "source": "The New Stack"},

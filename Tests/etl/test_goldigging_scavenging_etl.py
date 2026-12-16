@@ -159,7 +159,6 @@ def _previous_outputs(root: Path) -> dict[str, bytes]:
     output.mkdir(parents=True)
     for category in CATEGORIES:
         (output / f"{category}_rss_entries.json").write_bytes(f'[{{"title": "from the last good run of {category}"}}]'.encode())
-        (output / f"{category}_rss_entries.csv").write_bytes(b"title\r\nfrom the last good run\r\n")
     return _files(root)
 
 
@@ -202,7 +201,7 @@ def test_without_the_tokens_no_feed_is_asked_and_the_run_ends_well(monkeypatch: 
 
 
 def test_a_keyed_run_that_reads_the_listings_saves_their_entries(monkeypatch: pytest.MonkeyPatch, run_root: Path) -> None:
-    """A good keyed run writes what it wrote before: per listing and per category, in JSON and CSV."""
+    """A good keyed run writes what it wrote before: per listing and per category, as JSON."""
     _with_tokens(monkeypatch)
     calls = _serve(monkeypatch, lambda url, attempt: _Answer(ONE_ENTRY))
 
@@ -217,7 +216,7 @@ def test_a_keyed_run_that_reads_the_listings_saves_their_entries(monkeypatch: py
     for category in CATEGORIES:
         records = json.loads((output / f"{category}_rss_entries.json").read_text(encoding="utf-8"))
         assert [(record["title"], record["link"], record["category"], record["source"]) for record in records] == [("Course one", "https://tracker.example/t/1", category, "ipt")]
-        assert (output / f"{category}_rss_entries.csv").is_file() and (output / category / "ipt_entries.json").is_file()
+        assert (output / category / "ipt_entries.json").is_file()
 
 
 def test_a_listing_whose_first_entry_is_called_just_a_moment_is_read(monkeypatch: pytest.MonkeyPatch, run_root: Path, caplog: pytest.LogCaptureFixture) -> None:

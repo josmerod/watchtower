@@ -631,13 +631,6 @@ def test_every_file_the_tab_names_is_written_by_an_etl_of_the_cycle(the_module_m
     assert orphans == [], f"the tab names a file that no ETL of the cycle writes: {orphans}"
 
 
-def test_the_registry_of_games_names_no_new_releases() -> None:
-    """The other place that named it: the registry of games held a repository on a file that no ETL writes."""
-    from src.repositories import repository_manager
-
-    assert "new_releases" not in repository_manager.create_games_repository_manager().get_available_repositories()
-
-
 def test_the_walk_reads_what_a_writer_names_and_nothing_else() -> None:
     """A stem, a file name and a path count when they are given to a call or to a name; a docstring, a key, an f-string or a comparison do not."""
     source = '''

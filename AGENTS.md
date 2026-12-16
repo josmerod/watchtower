@@ -93,15 +93,16 @@ ALWAYS run Python through **uv** so the locked environment is used.
 
 ## Architecture
 
-Counts were measured on 2026-12-06, after PR #139, and again on
-2026-12-15, with T-512; re-check before quoting them.
+Counts were measured on 2026-12-06, after PR #139, again on
+2026-12-15, with T-512, and on 2026-12-16, with T-360 and T-407; re-check
+before quoting them.
 
 - **ETL** (`src/etl/`: 26 subpackages, its first-level folders, and 207
   modules, every `.py` file under it, `__init__.py` included). Of the
-  modules, 125 are the ETL scripts of the cycle; helpers that are not
+  modules, 123 are the ETL scripts of the cycle; helpers that are not
   scripts, such as `news/_feed.py` and `run_summary.py`, count as modules.
   Two styles coexist:
-  - **`BaseETL[I, O]`** (`src/etl/base.py`, 36 of the 125 ETL scripts). The
+  - **`BaseETL[I, O]`** (`src/etl/base.py`, 34 of the 123 ETL scripts). The
     constructor requires `name`; implement `extract()`, `transform()` and
     `load()`. `run()` adds retries, checkpointing, deduplication, a circuit
     breaker and run summaries under `data/<name>/output/`. An open circuit
@@ -113,9 +114,9 @@ Counts were measured on 2026-12-06, after PR #139, and again on
     Fetch, transform, write JSON, with the path helpers in
     `src/utils/file_system.py`. Example: `src/etl/news/news_get_changelog.py`.
   - Both styles run in production only when listed in `ETL_SCRIPTS` in
-    `run_all_etl_orchestrator.py` (126 entries: 125 ETLs and
+    `run_all_etl_orchestrator.py` (124 entries: 123 ETLs and
     1 watcher; 5 workers). The data-freshness watcher runs on its own after
-    the pool, so a cycle is 127 scripts. The launcher (`src/launcher/`) reads
+    the pool, so a cycle is 125 scripts. The launcher (`src/launcher/`) reads
     the same list at every cycle.
 - **Data models** (`src/models/`, 20 modules besides its `__init__.py`):
   Pydantic, built on the bases
@@ -148,7 +149,9 @@ Counts were measured on 2026-12-06, after PR #139, and again on
 
 `data/` is gitignored, historical and **never clobbered or committed**. There
 is no single layout: most scripts write one file per source, `BaseETL` runs
-add per-run output.
+add per-run output. JSON only: no module of `src/etl` writes a CSV copy of
+its data, which had no reader (T-379; `Tests/unit/test_etl_csv_writers.py`
+fails on one).
 
 ```
 data/
@@ -419,7 +422,7 @@ Phrases the user uses to raise or lower the bar:
   last line is `REHEARSAL OK` or `REHEARSAL FAILED: …`, and it never touches the
   running container. CI builds the same image on its own runner and boots
   only the API; three image defects showed up only on the server.
-- Every deploy or container restart starts a **full ETL cycle** (127 scripts,
+- Every deploy or container restart starts a **full ETL cycle** (125 scripts,
   5 workers) before the scheduler settles into its 2-hour rhythm. Do not
   restart casually, and deploy between cycles: one takes about 15–17 minutes
   (21 on the day the daily YouTube themes are due), and up to 46 the first

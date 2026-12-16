@@ -50,7 +50,7 @@ def parse_rate(payload: Any, fetched_at: str) -> ExchangeRate:
 
 def rate_path() -> str:
     """Where the last good rate is kept."""
-    return tracker_paths(RATE_NAME)[0]
+    return tracker_paths(RATE_NAME)
 
 
 def load_rate() -> ExchangeRate | None:

@@ -200,7 +200,7 @@ def tracker(root: Path, monkeypatch: pytest.MonkeyPatch, script: str) -> Reader:
     """One of the six trackers of games: each reads through the one helper of the package, by the name of its output."""
     module = importlib.import_module(f"src.etl.games.{script}")
     monkeypatch.setattr(common, "get_project_root", lambda: str(root))
-    return Reader(module.OUTPUT_NAME, lambda: common.previous_records(module.OUTPUT_NAME), Path(common.tracker_paths(module.OUTPUT_NAME)[0]), common.logger.name, "list of records", "list", "dict", {}, [])
+    return Reader(module.OUTPUT_NAME, lambda: common.previous_records(module.OUTPUT_NAME), Path(common.tracker_paths(module.OUTPUT_NAME)), common.logger.name, "list of records", "list", "dict", {}, [])
 
 
 def package_registry(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:

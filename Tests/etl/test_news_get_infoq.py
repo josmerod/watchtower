@@ -33,7 +33,7 @@ HOST = "feed.infoq.com"
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 LINK = "https://www.infoq.com/news/2026/12/a-story/"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["infoq_news.csv", "infoq_news.json"]
+NAMES = ["infoq_news.json"]
 CHALLENGE_HEADERS = {"cf-mitigated": "challenge", "Content-Type": "text/html"}
 CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></body></html>"
 # What the connection does when it fails: refused, cut while the answer is read, never answered. Each one raises its own class.
@@ -113,7 +113,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answ
 
 
 def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
+    """The file of the last good run. A failed run must leave it as it is."""
     folder = root / "data" / "infoq"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -176,7 +176,7 @@ def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.Monkey
     assert all(set(article) == {"title", "url", "published_at", "source", "summary", "metadata"} for article in saved)
     assert all(set(article["metadata"]) == {"api_source", "processed_at"} and article["metadata"]["api_source"] == "infoq_rss" for article in saved)
     assert sleeps == []  # a healthy run never waits
-    assert (folder / "infoq_news.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+    assert sorted(path.name for path in folder.iterdir()) == NAMES
 
 
 def test_the_request_carries_the_user_agent_of_watchtower(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:

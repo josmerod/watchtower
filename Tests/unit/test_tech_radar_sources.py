@@ -71,14 +71,16 @@ def _write(tmp_path, rel, articles):
     target.write_text(json.dumps(articles), encoding="utf-8")
 
 
-def test_pulse_source_merges_and_dedups(tmp_path, monkeypatch):
+def test_a_source_that_reads_several_files_merges_and_dedups(tmp_path, monkeypatch):
+    """No column reads several files today (the community pulse of Reddit, which read two, left with T-260): a made-up source stands in."""
     monkeypatch.setattr(tab, "get_project_root", lambda: str(tmp_path))
     monkeypatch.setattr(tab, "_RADAR_CACHE", tab.TTLDataCache(ttl_seconds=300))  # isolate from other tests' cached loads
-    _write(tmp_path, "reddit_unified/SelfHosted_latest.json", [{"title": "a", "url": "https://x/1"}, {"title": "dup", "url": "https://x/2"}])
-    _write(tmp_path, "reddit_unified/homelab_latest.json", [{"title": "dup-homelab", "url": "https://x/2"}, {"title": "b", "url": "https://x/3"}])
-    source = {"key": "pulse", "label": "pulse", "files": ["reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json"]}
+    _write(tmp_path, "made_up/first_latest.json", [{"title": "a", "url": "https://x/1"}, {"title": "dup", "url": "https://x/2"}])
+    _write(tmp_path, "made_up/second_latest.json", [{"title": "dup-second", "url": "https://x/2"}, {"title": "b", "url": "https://x/3"}])
+    source = {"key": "made_up", "label": "made up", "files": ["made_up/first_latest.json", "made_up/second_latest.json"]}
+    monkeypatch.setattr(tab, "RADAR_SOURCES", [source])  # the loader reads the files of the table alone
     merged = tab._load_source_data(source)
-    assert len(merged) == 3  # https://x/2 appears in both feeds, kept once
+    assert len(merged) == 3  # https://x/2 appears in both files, kept once
 
 
 def test_sortable_date_orders_newest_first_undated_last():
@@ -113,14 +115,11 @@ def test_sortable_date_reads_a_date_without_a_zone_as_utc(monkeypatch, clock):
     assert [a["title"] for a in articles] == ["ten without a zone", "half past nine", "undated"]
 
 
-def test_normalize_synthesizes_and_strips_summary():
-    reddit_post = {"title": "t", "url": "u", "score": 42, "num_comments": 7, "subreddit": "SelfHosted", "summary": "<div>hello <b>world</b></div>"}
-    normalized = tab._normalize_article(reddit_post)
+def test_normalize_flattens_and_strips_summary():
+    html_post = {"title": "t", "url": "u", "summary": "<div>hello <b>world</b></div>"}
+    normalized = tab._normalize_article(html_post)
     assert normalized["summary"] == "hello world"
     assert normalized["link"] == "u"
-
-    json_post = {"title": "t2", "url": "u2", "score": 10, "num_comments": 1, "subreddit": "homelab"}
-    assert "⬆ 10" in tab._normalize_article(json_post)["summary"]
 
     kdnuggets = {"title": "t3", "metadata": {"summary": "s3"}, "published_at": "2026-08-18"}
     flat = tab._normalize_article(kdnuggets)
@@ -251,6 +250,9 @@ def test_unified_feed_filters_by_source_and_category(tmp_path, monkeypatch):
     only_hn = str(tab._render_unified_feed(source_filter="hn_frontpage"))
     assert "hn item" in only_hn and "verge item" not in only_hn
     hn_source = next(s for s in tab.RADAR_SOURCES if s["key"] == "hn_frontpage")
+    # The count line names the source chosen; of every source together it says "todas las fuentes"
+    assert f"— {hn_source['label']}, orden" in only_hn and "todas las fuentes" not in only_hn
+    assert "todas las fuentes" in str(tab._render_unified_feed())
     only_discussion = str(tab._render_unified_feed(category_filter=hn_source["category"]))
     assert "hn item" in only_discussion and "verge item" not in only_discussion
 
@@ -563,6 +565,53 @@ def test_t075_ollama_in_unified_feed_and_dropdowns(tmp_path, monkeypatch):
     assert "ollama" in [o["value"] for o in tab._unified_source_options()]
     categories = [o["value"] for o in tab._unified_category_options()]
     assert "Local LLM" in categories and len(categories) == len(set(categories))
+
+
+# ---------------------------------------------------------------------------
+# T-407: Replicate's trending models, the keyed ETL of the folder of Ollama
+# ---------------------------------------------------------------------------
+
+
+def test_t407_replicate_trending_source_registered_with_unique_key_and_column():
+    keys = [s["key"] for s in tab.RADAR_SOURCES]
+    assert len(keys) == len(set(keys)), "RADAR_SOURCES keys must stay unique"
+    source = next(s for s in tab.RADAR_SOURCES if s["key"] == "replicate_trending")
+    assert (source["file"], source["category"]) == ("ai_platforms/replicate_trending_latest.json", "AI")
+    assert source.get("file") and not source.get("files")
+    assert not source.get("own_tab"), "Replicate renders as a normal Por-fuente column"
+    layout = str(tab.render_tech_radar_tab())
+    assert layout.count("tech-radar-col-replicate_trending") == 1  # one column id, in the grid
+    assert "🔮 Replicate" in layout
+
+    import run_all_etl_orchestrator as orch
+
+    assert "src/etl/ai_platforms/replicate_models_etl.py" in orch.ETL_SCRIPTS  # its writer runs in the cycle
+
+
+def test_t407_without_the_key_the_column_says_why_it_is_empty(tmp_path, monkeypatch):
+    """The ETL skips itself without REPLICATE_API_TOKEN and writes no file: the column names what is missing, in Spanish, instead
+    of the line of a source whose ETL is yet to run. A source with no words of its own keeps that line."""
+    monkeypatch.setattr(tab, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(tab, "_RADAR_CACHE", tab.TTLDataCache(ttl_seconds=300))
+
+    section = str(tab._render_source_section(next(s for s in tab.RADAR_SOURCES if s["key"] == "replicate_trending")))
+    assert "🔮 Replicate" in section and "REPLICATE_API_TOKEN" in section and "No data yet" not in section
+    other = str(tab._render_source_section(next(s for s in tab.RADAR_SOURCES if s["key"] == "ollama")))
+    assert "No data yet. Run the ETL for Ollama." in other
+
+
+def test_t407_replicate_trending_renders_in_por_fuente_grid_and_the_unified_feed(tmp_path, monkeypatch):
+    monkeypatch.setattr(tab, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(tab, "_RADAR_CACHE", tab.TTLDataCache(ttl_seconds=300))
+    model = "https://replicate.com/stability-ai/sdxl"
+    _write(tmp_path, "ai_platforms/replicate_trending_latest.json", [{"title": "stability-ai/sdxl", "link": model, "url": model, "summary": "image", "fetched_at": "2026-12-16T12:00:00+00:00"}])
+    source = next(s for s in tab.RADAR_SOURCES if s["key"] == "replicate_trending")
+
+    section = str(tab._render_source_section(source))
+    assert "🔮 Replicate" in section and "stability-ai/sdxl" in section and "image" in section and "REPLICATE_API_TOKEN" not in section
+    only = str(tab._render_unified_feed(source_filter="replicate_trending"))
+    assert "stability-ai/sdxl" in only and " · AI" in only  # the row carries its category
+    assert "replicate_trending" in [o["value"] for o in tab._unified_source_options()]
 
 
 def test_t075_unraid_column_relabeled_to_announcements():

@@ -5,10 +5,10 @@ and updates across cloud computing, generative AI, artificial intelligence,
 and self-hosted applications/tools. Consolidates sources that were previously
 scattered across the News tab (Google AI Blog, KDnuggets, Cloud Updates) plus
 dedicated sources: selfh.st + LinuxServer.io (self-hosting), the Hacker News
-front page via Algolia (discussion), the r/SelfHosted + r/homelab community
-pulse from the reddit_unified ETL, the T-070 additions: Lobsters (dev
+front page via Algolia (discussion), the T-070 additions: Lobsters (dev
 link-aggregator), Phoronix (Linux/hardware), and the Unraid community forums
-(spec 13 source table), plus the T-078 additions: GitHub Trending (open
+(spec 13 source table; the r/SelfHosted + r/homelab community pulse of that
+spec left on 2026-12-16, T-260), plus the T-078 additions: GitHub Trending (open
 source), ServeTheHome (server hardware) and Xataka (Spanish tech media),
 and the T-082 additions: Lemmy communities (federated self-hosting pulse),
 Product Hunt (product launches) and the Azure blog (cloud). The GCP blog
@@ -51,13 +51,18 @@ logger = get_logger(__name__)
 
 # Source definitions: key -> (label, data file path relative to data/, icon).
 # A source may read several files ("files") which are merged and de-duplicated
-# — used by the community-pulse column (r/SelfHosted + r/homelab, spec 13).
+# — no column does today: the community pulse of r/SelfHosted + r/homelab that
+# did (spec 13) left on 2026-12-16 (T-260), with its subreddits answering nothing.
 RADAR_SOURCES: list[dict[str, Any]] = [
     {"key": "google_ai", "label": "🧠 Google AI Blog", "file": "news/google_ai_blog_latest.json", "category": "AI"},
     {"key": "verge_ai", "label": "⚡ The Verge AI", "file": "news/verge_ai_latest.json", "category": "AI"},
     # T-075: newest models from the public ollama.com/library (server-rendered,
     # verified stable). ETL: src/etl/ai_platforms/ollama_library_etl.py.
     {"key": "ollama", "label": "🦙 Ollama", "file": "ai_platforms/ollama_library_latest.json", "category": "Local LLM"},
+    # T-407: the trending models of Replicate, from the keyed ETL of the same folder. Without REPLICATE_API_TOKEN the ETL
+    # skips itself and the file is never written: the column then says why it is empty, in its own words ("empty").
+    # ETL: src/etl/ai_platforms/replicate_models_etl.py.
+    {"key": "replicate_trending", "label": "🔮 Replicate", "file": "ai_platforms/replicate_trending_latest.json", "category": "AI", "empty": "Sin la clave de Replicate (REPLICATE_API_TOKEN en .env) no corre."},
     {"key": "kdnuggets", "label": "📊 KDnuggets", "file": "kdnuggets/kdnuggets.json", "category": "Data Science"},
     {"key": "cloud_updates", "label": "☁️ Cloud Updates", "file": "cloud_updates/cloud_updates_latest.json", "category": "Cloud"},
     # T-082: Azure blog — widens cloud coverage beyond the AWS-centric
@@ -65,12 +70,6 @@ RADAR_SOURCES: list[dict[str, Any]] = [
     # src/etl/news/news_get_azure_blog.py.
     {"key": "azure_blog", "label": "☁️ Azure Blog", "file": "news/azure_blog_latest.json", "category": "Cloud"},
     {"key": "selfhosted", "label": "🏠 Self-Hosted", "file": "selfhosted/selfhosted_latest.json", "category": "Self-Hosting"},
-    {
-        "key": "reddit_pulse",
-        "label": "💬 r/SelfHosted + r/homelab",
-        "files": ["reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json"],
-        "category": "Self-Hosting",
-    },
     # T-070: Unraid community threads — Invision feed from forums.unraid.net
     # (the user runs Unraid; forums.unraid.tv is dead). T-075 switched the feed
     # to the focused News & Announcements forum (/forum/7-announcements.xml/,
@@ -210,18 +209,14 @@ def _normalize_article(article: dict[str, Any]) -> dict[str, Any]:
 
     The KDnuggets ETL nests summary/tags inside ``metadata`` and uses
     ``published_at`` instead of ``published``; other ETLs use top-level keys.
-    Reddit posts (community-pulse column) carry score/comments instead of a
-    summary, so one is synthesized for the cards.
     """
     if not isinstance(article, dict):
         return {}
     metadata = article.get("metadata") or {}
     if not article.get("summary"):
         article["summary"] = metadata.get("summary", "") or metadata.get("description", "")
-    if not article.get("summary") and ("score" in article or "num_comments" in article):
-        article["summary"] = f"⬆ {article.get('score', 0)} · 💬 {article.get('num_comments', 0)} · r/{article.get('subreddit', '')}"
     if article.get("summary"):
-        # Reddit/atom summaries arrive as HTML fragments — show plain text.
+        # Atom summaries arrive as HTML fragments — show plain text.
         article["summary"] = re.sub(r"<[^>]+>", "", article["summary"]).strip()
     if not article.get("description"):
         article["description"] = article.get("summary", "")
@@ -263,7 +258,7 @@ def _render_source_section(source: dict[str, Any], search_term: str | None = Non
     if not articles:
         return [
             html.H6(source["label"], className="mb-2"),
-            dbc.Alert(f"No data yet. Run the ETL for {source['label'].split(' ', 1)[-1]}.", color="light", className="small"),
+            dbc.Alert(source.get("empty") or f"No data yet. Run the ETL for {source['label'].split(' ', 1)[-1]}.", color="light", className="small"),
         ]
     if search_term:
         articles = filter_content(search_term, articles, _SEARCHABLE_FIELDS)
@@ -1288,9 +1283,11 @@ def _render_unified_feed(search_term: str | None = None, source_filter: str = "a
         [_render_unified_row(article, _row_label(article, source), source["category"], search_term, with_save=True, file_label=_file_label(article, source)) for _, article, source in rows[:MAX_UNIFIED_ITEMS]],
         className="mb-0",
     )
+    # With a source chosen the count names it: one source is not "todas las fuentes".
+    scope = "todas las fuentes" if source_filter == "all" else next((s["label"] for s in RADAR_SOURCES if s["key"] == source_filter), "todas las fuentes")
     return html.Div(
         [
-            html.Small(f"{len(rows)} artículos ({min(len(rows), MAX_UNIFIED_ITEMS)} mostrados) — todas las fuentes, orden cronológico.", className="text-muted d-block mb-2"),
+            html.Small(f"{len(rows)} artículos ({min(len(rows), MAX_UNIFIED_ITEMS)} mostrados) — {scope}, orden cronológico.", className="text-muted d-block mb-2"),
             items,
         ]
     )

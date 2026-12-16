@@ -50,7 +50,7 @@ class CourseraScraper:
     """Scraper for retrieving Coursera courses from Class Central.
 
     This class uses Playwright to scrape the Coursera provider page on classcentral.com
-    and saves the course data in JSON and CSV formats for further analysis.
+    and saves the course data in JSON format for further analysis.
     """
 
     BASE_URL = "https://www.classcentral.com/provider/coursera"
@@ -256,7 +256,7 @@ class CourseraScraper:
         return course_data
 
     def save_courses(self, courses: list[dict[str, Any]]) -> None:
-        """Save scraped courses to JSON and CSV files, the catalog of the run before kept and the run's added.
+        """Save scraped courses to the JSON file, the catalog of the run before kept and the run's added.
 
         Args:
             courses: List of course dictionaries to save.
@@ -313,23 +313,7 @@ class CourseraScraper:
 
             write_json_whole(self.last_run_file, last_run_info)
 
-            # Save as CSV for easier viewing
-            try:
-                import pandas as pd
-
-                csv_file = os.path.join(self.output_dir, "coursera_courses.csv")
-                # Convert to DataFrame
-                df = pd.DataFrame(deduplicated_courses)
-                # Drop description to avoid CSV formatting issues
-                if "description" in df.columns:
-                    df = df.drop(columns=["description"])
-                df.to_csv(csv_file, index=False)
-                logger.info(f"Also saved courses to CSV: {csv_file}")
-            except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-                # The class of the error, and its message only when it names no address (T-397)
-                logger.warning(f"Could not save courses to CSV: {error_text(e)}")
-
-        except Exception as e:  # broad by design: whole save function incl. json + pandas
+        except Exception as e:  # broad by design: whole save function incl. json
             # The class of the error, and its message only when it names no address (T-397)
             logger.error(f"Error saving courses: {error_text(e)}")
             raise  # the script exits 1: a run whose catalog could not be written is no success

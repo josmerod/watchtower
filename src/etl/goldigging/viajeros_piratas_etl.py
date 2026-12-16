@@ -520,7 +520,7 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             return None
 
     def load(self, data: list[TravelDeal]) -> None:
-        """Load the transformed deals into JSON and CSV files.
+        """Load the transformed deals into the JSON file.
 
         Raises:
             ETLError: The JSON file of this run cannot be written (T-506). Nothing is saved then, and the file of the run before
@@ -552,18 +552,6 @@ class ViajerosPrivatasETL(BaseETL[TravelDealRawData, TravelDeal]):
             # A write that cannot be finished fails the run (T-506): the base class ends it, and the file of the run before stays as it is.
             self.logger.error(f"Error saving JSON file: {error_text(e)}")
             raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept", etl_name=self.name, phase="load") from e
-
-        # Save as CSV
-        csv_file = self.output_dir / "viajeros_piratas_deals.csv"
-        try:
-            import pandas as pd
-
-            df = pd.DataFrame(deals_data)
-            df.to_csv(csv_file, index=False, encoding="utf-8")
-            self.logger.info(f"Saved {len(deals_data)} deals to {csv_file}")
-        except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            # What error_text keeps of the error: the message of a local error stays, and one that names an address gives its class alone (T-410)
-            self.logger.error(f"Error saving CSV file: {error_text(e)}")
 
 
 def main():

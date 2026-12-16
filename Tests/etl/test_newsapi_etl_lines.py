@@ -1,9 +1,9 @@
 """The lines of the NewsAPI ETL name the type of a request error, never its message (T-410).
 
-``src/etl/expanded/newsapi_etl.py`` joined the cycle in T-407: without ``WATCHTOWER_API__NEWS_API_KEY`` it skips with one
+``src/etl/expanded/newsapi_etl.py`` joined the cycle in T-407 and left it on 2026-12-16, the user's answer: with a key it asked
+NewsAPI for what ``news_get_newsapi.py`` already reads. Without ``WATCHTOWER_API__NEWS_API_KEY`` it skips with one
 line and writes nothing, and with it a run fetches, transforms and writes its three files through ``write_json_whole``.
-Its two lines of a failed request and the wrapper of ``main()`` are pinned here, as the guardians hold the modules in the
-cycle: the message of a request error repeats the address that was asked for, and a traceback prints it too. No network:
+Its two lines of a failed request and the wrapper of ``main()`` are pinned here, as the guardians hold the modules on disk: the message of a request error repeats the address that was asked for, and a traceback prints it too. No network:
 the session of the ETL is a stub that refuses every request.
 """
 

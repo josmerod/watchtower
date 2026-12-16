@@ -201,17 +201,8 @@ def main():
         latest_json = os.path.join(output_dir, LATEST_FILE)
         write_json_whole(latest_json, processed)
 
-        # Also save CSV versions
-        import pandas as pd
-
-        df = pd.DataFrame(processed)
-        csv_file = os.path.join(output_dir, f"podcasts_{timestamp}.csv")
-        df.to_csv(csv_file, index=False)
-        latest_csv = os.path.join(output_dir, "podcasts_latest.csv")
-        df.to_csv(latest_csv, index=False)
-
-        logger.info(f"Saved {len(processed)} episodes to {json_file} and {csv_file}")
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+        logger.info(f"Saved {len(processed)} episodes to {json_file}")
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in Podcasts ETL process: {type(e).__name__}")
         raise

@@ -41,7 +41,6 @@ Usage:
 
 Output:
     - JSON file: data/indie_hackers/posts.json (the file the News tab reads)
-    - CSV file: data/indie_hackers/posts.csv
 """
 
 import os
@@ -240,7 +239,7 @@ def fetch_newest_posts() -> list[dict[str, Any]]:
 
 
 def save_posts(posts: list[dict[str, Any]]) -> str:
-    """Write the posts to ``data/indie_hackers/posts.json`` and ``posts.csv``.
+    """Write the posts to ``data/indie_hackers/posts.json``.
 
     Returns:
         The path of the JSON file.
@@ -251,12 +250,6 @@ def save_posts(posts: list[dict[str, Any]]) -> str:
     output_file = os.path.join(output_dir, "posts.json")
     write_json_whole(output_file, posts)
     logger.info(f"Saved {len(posts)} posts to {output_file}")
-
-    csv_file = os.path.join(output_dir, "posts.csv")
-    import pandas as pd
-
-    pd.DataFrame(posts).to_csv(csv_file, index=False, encoding="utf-8")
-    logger.debug(f"Saved CSV data to {csv_file}")
     return output_file
 
 

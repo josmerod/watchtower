@@ -10,8 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
 # Optional import; not required for basic latest files generation
 try:
     from paperswithcode import PapersWithCodeClient  # type: ignore
@@ -80,17 +78,6 @@ def _previous_github_info(path: Path, logger: logging.Logger) -> dict[str, dict[
         if isinstance(paper, dict) and paper.get("github_html_url"):
             kept.setdefault(_paper_key(paper.get("id")), {field: paper.get(field) for field in _GITHUB_FIELDS})
     return kept
-
-
-def _papers_as_csv(csv_file: Path, papers: list[dict[str, Any]]) -> None:
-    """Write the papers as CSV: a list is joined, and the languages of a repository become ``key:value`` pairs, as the file always read."""
-    df = pd.DataFrame(papers)
-    for col in ("authors", "categories", "cluster_keywords", "extracted_keywords", "github_topics"):
-        if col in df.columns:
-            df[col] = df[col].apply(lambda x: ", ".join(map(str, x)) if isinstance(x, list) else x)
-    if "github_languages" in df.columns:
-        df["github_languages"] = df["github_languages"].apply(lambda x: ", ".join([f"{k}:{v}" for k, v in x.items()]) if isinstance(x, dict) else x)
-    df.to_csv(csv_file, index=False, encoding="utf-8")
 
 
 class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
@@ -288,9 +275,8 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         The files the dashboard reads come first: ``arxiv_papers_latest.json`` and one file per category, the eleven the
         tabs and the freshness watcher read. A write that fails propagates, and ``run()`` fails the run with it. Until
         2026-12-06 the three blocks of this method logged their error and went on, so the cycle printed SUCCESS over files
-        that grew old. The archive under ``output/`` comes next, which no reader opens: the same papers dated and as CSV,
-        with their ``latest`` twins. A file of it that cannot be written is a warning, said with the type alone, and the
-        run goes on.
+        that grew old. The archive under ``output/`` comes next, which no reader opens: the same papers dated, with their
+        ``latest`` twin. A file of it that cannot be written is a warning, said with the type alone, and the run goes on.
 
         Args:
             transformed_papers: Transformed papers with classification and GitHub info
@@ -327,13 +313,9 @@ class ArxivETL(BaseETL[dict[str, Any], dict[str, Any]]):
         # The archive under output/: no reader opens it
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         json_dir = self.output_dir / "json"
-        csv_dir = self.output_dir / "csv"
         json_dir.mkdir(parents=True, exist_ok=True)
-        csv_dir.mkdir(parents=True, exist_ok=True)
         self._archive(json_dir / f"papers_{timestamp}.json", write_json_whole, transformed_papers)
         self._archive(json_dir / "latest_papers.json", write_json_whole, transformed_papers)
-        self._archive(csv_dir / f"papers_{timestamp}.csv", _papers_as_csv, transformed_papers)
-        self._archive(csv_dir / "latest_papers.csv", _papers_as_csv, transformed_papers)
 
         # Generate cluster statistics
         self._generate_cluster_statistics(transformed_papers)
