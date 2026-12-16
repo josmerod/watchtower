@@ -92,7 +92,7 @@ uv run --with paramiko python deployment/deploy.py
 
 The archive holds only the paths in `INCLUDE_PATHS` of `deployment/deploy.py`: `src`, `deployment`, `config` and the root files the container reads. `Tests/` does not travel (the image installs no pytest), and nothing seeds the data volume: the archive carries no `data/`, and the `data` and `backups` volumes are created empty before the first container mounts them.
 
-Inside the container, `deployment/supervisord.conf` is the main process (the `CMD` of `deployment/Dockerfile`, which starts from a Python 3.11 image with `uv`) and starts three programs, all from `/app` and with `autorestart`:
+Inside the container, `deployment/supervisord.conf` is the main process (the `CMD` of `deployment/Dockerfile`, which starts from a Python 3.13 image with `uv`) and starts three programs, all from `/app` and with `autorestart`:
 
 | Program | Command | Serves |
 | :-- | :-- | :-- |

@@ -1,8 +1,11 @@
-# The official Python image, not the one uv ships. The uv image that
-# ships Python (ghcr.io/astral-sh/uv:python3.11-bookworm-slim) is not rebuilt
-# for every Python release: on 2026-11-24 it still held 3.11.14 on Debian 12,
-# three patch releases behind the image then running in production.
-FROM python:3.11-slim
+# The official Python image, not the one uv ships: uv's are not rebuilt for
+# every Python release (on 2026-11-24 the 3.11 one held 3.11.14, three patch
+# releases behind the image then running in production).
+# 3.13 since T-515 (2026-12-16): the interpreter of CI's main job and of the
+# developer's machine, so what is tested is what runs. 3.11.5 stays the
+# declared floor of pyproject.toml, which the second job of CI runs.
+# Tests/unit/test_python_versions.py keeps the three in step.
+FROM python:3.13-slim
 
 # uv, pinned: it changes only when this line does.
 COPY --from=ghcr.io/astral-sh/uv:0.12.3 /uv /uvx /bin/

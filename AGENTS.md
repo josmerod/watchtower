@@ -6,8 +6,9 @@ conflict, this file wins for this project. It is the single source of truth for
 conventions here: `CLAUDE.md`, `GEMINI.md` and `.cursorrules` only point back.
 
 Watchtower is a data-intelligence platform in three layers — **ETL → Watchers
-→ Dashboard** — plus a FastAPI. Python 3.11.5+ (3.11 in CI and production),
-managed with **uv**. Data is JSON under `data/`, which is gitignored.
+→ Dashboard** — plus a FastAPI. Python 3.13 in the image, in CI and in
+production (3.11.5 is still the floor, which a second CI job runs), managed
+with **uv**. Data is JSON under `data/`, which is gitignored.
 
 **The repository is public.** Never write a LAN address, a private hostname or
 a credential into a tracked file, a commit message, a PR or an issue; use a
@@ -298,12 +299,13 @@ Read data with `get_data_path(...)` from `src/web/dashboard/utils.py`. The
   of the root logger, and inside a test that clear dropped the handler
   `caplog` had just put there — that test captured nothing and passed in
   its file but failed alone (T-463). Never let a test be the first.
-- Python 3.11 runs in CI and in the image; the developer's machine may run
-  another version and sit in another zone, and the date code of the standard
-  library differs between the two: `datetime.combine()` keeps the `fold` on
-  3.13 and drops it on a subclass on 3.11 (T-466 cost two red CIs with the
-  suite green at home). Before a push, run under 3.11 and under `TZ=UTC0`
-  every test that leans on that code:
+- Python 3.13 runs in the image, in CI's main job and on the developer's
+  machine (T-515); CI's second job runs the floor, 3.11, and a machine may
+  sit in another zone. The date code of the standard library differs between
+  the two: `datetime.combine()` keeps the `fold` on 3.13 and drops it on a
+  subclass on 3.11 (T-466 cost two red CIs with the suite green at home).
+  Before a push, run under 3.11 and under `TZ=UTC0` every test that leans on
+  that code:
   `TZ=UTC0 uv run --no-project --python 3.11 --with pytest --with tzdata python -m pytest <file>`
   (add with `--with` what the file imports beyond the standard library).
 - A change to what a module says or does runs, before the push, every

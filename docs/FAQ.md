@@ -28,7 +28,7 @@ Yes. Watchtower is free to use, modify and redistribute under the Anti 996 Licen
 
 ### What are the system requirements?
 
-- **Python**: 3.11.5 or higher (3.11 in CI and production)
+- **Python**: 3.11.5 or higher (the container and CI run 3.13)
 - **RAM**: 4GB minimum, 8GB recommended
 - **Disk Space**: 5-10GB for data storage
 - **OS**: Windows, macOS, or Linux
