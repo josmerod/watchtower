@@ -115,14 +115,11 @@ def test_sortable_date_reads_a_date_without_a_zone_as_utc(monkeypatch, clock):
     assert [a["title"] for a in articles] == ["ten without a zone", "half past nine", "undated"]
 
 
-def test_normalize_synthesizes_and_strips_summary():
-    reddit_post = {"title": "t", "url": "u", "score": 42, "num_comments": 7, "subreddit": "SelfHosted", "summary": "<div>hello <b>world</b></div>"}
-    normalized = tab._normalize_article(reddit_post)
+def test_normalize_flattens_and_strips_summary():
+    html_post = {"title": "t", "url": "u", "summary": "<div>hello <b>world</b></div>"}
+    normalized = tab._normalize_article(html_post)
     assert normalized["summary"] == "hello world"
     assert normalized["link"] == "u"
-
-    json_post = {"title": "t2", "url": "u2", "score": 10, "num_comments": 1, "subreddit": "homelab"}
-    assert "⬆ 10" in tab._normalize_article(json_post)["summary"]
 
     kdnuggets = {"title": "t3", "metadata": {"summary": "s3"}, "published_at": "2026-08-18"}
     flat = tab._normalize_article(kdnuggets)
@@ -253,6 +250,9 @@ def test_unified_feed_filters_by_source_and_category(tmp_path, monkeypatch):
     only_hn = str(tab._render_unified_feed(source_filter="hn_frontpage"))
     assert "hn item" in only_hn and "verge item" not in only_hn
     hn_source = next(s for s in tab.RADAR_SOURCES if s["key"] == "hn_frontpage")
+    # The count line names the source chosen; of every source together it says "todas las fuentes"
+    assert f"— {hn_source['label']}, orden" in only_hn and "todas las fuentes" not in only_hn
+    assert "todas las fuentes" in str(tab._render_unified_feed())
     only_discussion = str(tab._render_unified_feed(category_filter=hn_source["category"]))
     assert "hn item" in only_discussion and "verge item" not in only_discussion
 

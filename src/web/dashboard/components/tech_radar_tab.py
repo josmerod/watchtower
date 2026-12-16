@@ -209,18 +209,14 @@ def _normalize_article(article: dict[str, Any]) -> dict[str, Any]:
 
     The KDnuggets ETL nests summary/tags inside ``metadata`` and uses
     ``published_at`` instead of ``published``; other ETLs use top-level keys.
-    Reddit posts (community-pulse column) carry score/comments instead of a
-    summary, so one is synthesized for the cards.
     """
     if not isinstance(article, dict):
         return {}
     metadata = article.get("metadata") or {}
     if not article.get("summary"):
         article["summary"] = metadata.get("summary", "") or metadata.get("description", "")
-    if not article.get("summary") and ("score" in article or "num_comments" in article):
-        article["summary"] = f"⬆ {article.get('score', 0)} · 💬 {article.get('num_comments', 0)} · r/{article.get('subreddit', '')}"
     if article.get("summary"):
-        # Reddit/atom summaries arrive as HTML fragments — show plain text.
+        # Atom summaries arrive as HTML fragments — show plain text.
         article["summary"] = re.sub(r"<[^>]+>", "", article["summary"]).strip()
     if not article.get("description"):
         article["description"] = article.get("summary", "")
@@ -1287,9 +1283,11 @@ def _render_unified_feed(search_term: str | None = None, source_filter: str = "a
         [_render_unified_row(article, _row_label(article, source), source["category"], search_term, with_save=True, file_label=_file_label(article, source)) for _, article, source in rows[:MAX_UNIFIED_ITEMS]],
         className="mb-0",
     )
+    # With a source chosen the count names it: one source is not "todas las fuentes".
+    scope = "todas las fuentes" if source_filter == "all" else next((s["label"] for s in RADAR_SOURCES if s["key"] == source_filter), "todas las fuentes")
     return html.Div(
         [
-            html.Small(f"{len(rows)} artículos ({min(len(rows), MAX_UNIFIED_ITEMS)} mostrados) — todas las fuentes, orden cronológico.", className="text-muted d-block mb-2"),
+            html.Small(f"{len(rows)} artículos ({min(len(rows), MAX_UNIFIED_ITEMS)} mostrados) — {scope}, orden cronológico.", className="text-muted d-block mb-2"),
             items,
         ]
     )
