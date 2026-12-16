@@ -247,6 +247,24 @@ def test_extract_asks_pubmed_through_the_base_fetch(adhd_etl_instance):
     assert [called.args[0] for called in fetch.call_args_list] == [ESEARCH_URL, EFETCH_URL]
 
 
+@pytest.mark.parametrize("set_by_the_user", [True, False])
+@patch("requests.Session.get")
+def test_both_requests_carry_the_contact_address_the_user_set_and_none_otherwise(mock_get, adhd_etl_instance, monkeypatch, set_by_the_user):
+    """T-360: NCBI asks every client for a contact address. Both requests carry the one the user set in the environment, the same the
+    OpenAlex and Crossref requests get; without one they go without it, and never with an address of the module."""
+    for name in ("OPENALEX_MAILTO", "CROSSREF_MAILTO"):
+        monkeypatch.delenv(name, raising=False)
+    if set_by_the_user:
+        monkeypatch.setenv("CROSSREF_MAILTO", "contact@example.invalid\n")  # a made-up address, as an .env line may leave it padded
+    mock_get.side_effect = mock_requests_get_side_effect
+
+    adhd_etl_instance.extract()
+
+    for called in mock_get.call_args_list[:2]:
+        params = called[1]["params"]
+        assert params["tool"] == "watchtower" and params.get("email") == ("contact@example.invalid" if set_by_the_user else None)
+
+
 @patch("time.sleep")
 @patch("requests.Session.get")
 def test_extract_handles_esearch_api_error(mock_get, mock_sleep, adhd_etl_instance):
@@ -516,8 +534,8 @@ def sample_transformed_papers_data():
     ]
 
 
-def test_load_saves_json_and_csv_correctly(adhd_etl_instance, sample_transformed_papers_data, tmp_path, caplog):
-    """load() writes timestamped + latest JSON and CSV files to output_dir."""
+def test_load_saves_json_correctly(adhd_etl_instance, sample_transformed_papers_data, tmp_path, caplog):
+    """load() writes timestamped + latest JSON files to output_dir, and no CSV copy any more: nothing read one (T-379)."""
     import json as _json
 
     adhd_etl_instance.output_dir = str(tmp_path)
@@ -526,7 +544,6 @@ def test_load_saves_json_and_csv_correctly(adhd_etl_instance, sample_transformed
     adhd_etl_instance.load(sample_transformed_papers_data)
 
     json_dir = tmp_path / "json"
-    csv_dir = tmp_path / "csv"
 
     # JSON: timestamped + latest
     json_files = list(json_dir.glob("*.json"))
@@ -538,22 +555,17 @@ def test_load_saves_json_and_csv_correctly(adhd_etl_instance, sample_transformed
     assert len(latest) == 2
     assert latest[0]["title"] == "Test Title 1 Loaded"
 
-    # CSV: timestamped + latest
-    csv_files = list(csv_dir.glob("*.csv"))
-    assert (csv_dir / "latest_papers.csv").exists()
-    assert any(p.name.startswith("papers_") and p.name.endswith(".csv") for p in csv_files)
+    assert not (tmp_path / "csv").exists()
 
     # Log assertions
     assert "Successfully saved" in caplog.text
     assert "latest_papers.json" in caplog.text
-    assert "latest_papers.csv" in caplog.text
     assert "Load process completed for 2 papers" in caplog.text
 
 
 @patch("os.makedirs")
 @patch("builtins.open", new_callable=mock_open)
-@patch("pandas.DataFrame.to_csv")
-def test_load_handles_empty_input(mock_df_to_csv, mock_file_open, mock_os_makedirs, adhd_etl_instance, tmp_path, caplog):
+def test_load_handles_empty_input(mock_file_open, mock_os_makedirs, adhd_etl_instance, tmp_path, caplog):
     adhd_etl_instance.output_dir = str(tmp_path)
     caplog.set_level(logging.WARNING)
 
@@ -561,23 +573,19 @@ def test_load_handles_empty_input(mock_df_to_csv, mock_file_open, mock_os_makedi
 
     mock_os_makedirs.assert_not_called()  # Should not attempt to create dirs if no data
     mock_file_open.assert_not_called()
-    mock_df_to_csv.assert_not_called()
 
     assert "No data provided to load method." in caplog.text
 
 
 def test_load_creates_output_directories(adhd_etl_instance, sample_transformed_papers_data, tmp_path):
-    """load() creates json/ and csv/ subdirectories under output_dir."""
+    """load() creates the json/ subdirectory under output_dir."""
     adhd_etl_instance.output_dir = str(tmp_path)
 
     adhd_etl_instance.load(sample_transformed_papers_data)
 
     json_dir = tmp_path / "json"
-    csv_dir = tmp_path / "csv"
     assert json_dir.exists(), "JSON directory was not created"
     assert json_dir.is_dir()
-    assert csv_dir.exists(), "CSV directory was not created"
-    assert csv_dir.is_dir()
 
 
 # --- Tests for load method: a failed write is not a success (T-359) ---
@@ -596,19 +604,6 @@ def test_load_raises_when_a_json_file_cannot_be_written(failing, error, adhd_etl
 
     with patch(failing, side_effect=error), pytest.raises(type(error), match=str(error)):
         adhd_etl_instance.load(sample_transformed_papers_data)
-
-
-@pytest.mark.parametrize("error", [OSError("Permission denied"), ValueError("Mismatched columns"), TypeError("Unexpected failure")])
-@patch("pandas.DataFrame.to_csv")
-def test_load_raises_when_a_csv_file_cannot_be_written(mock_to_csv, error, adhd_etl_instance, sample_transformed_papers_data, tmp_path):
-    """A failed to_csv() propagates out of load(): OSError and ValueError through its first clause, anything else through the second."""
-    adhd_etl_instance.output_dir = str(tmp_path)
-    mock_to_csv.side_effect = error
-
-    with pytest.raises(type(error), match=str(error)):
-        adhd_etl_instance.load(sample_transformed_papers_data)
-
-    mock_to_csv.assert_called_once()
 
 
 # --- Tests for run method ---
@@ -706,7 +701,6 @@ EFETCH_XML_WITHOUT_ARTICLES = """<?xml version="1.0" encoding="UTF-8" ?>
 <PubmedArticleSet/>
 """
 PREVIOUS_JSON = '[{"title": "The paper of yesterday"}]'
-PREVIOUS_CSV = "title,authors\nThe paper of yesterday,Author\n"
 
 
 def _answered(body: bytes) -> MagicMock:
@@ -742,19 +736,16 @@ def _serve_pubmed(mock_get, answers: dict[str, Callable[[], MagicMock | Exceptio
 
 def _write_the_previous_outputs(etl) -> dict[str, Path]:
     """The files the run before left, as production holds them; returned to be compared byte for byte afterwards."""
-    previous = {}
-    for kind, name, content in (("json", "latest_papers.json", PREVIOUS_JSON), ("csv", "latest_papers.csv", PREVIOUS_CSV)):
-        folder = Path(etl.output_dir) / kind
-        folder.mkdir(parents=True, exist_ok=True)
-        previous[kind] = folder / name
-        previous[kind].write_bytes(content.encode("utf-8"))
+    previous = {"json": Path(etl.output_dir) / "json" / "latest_papers.json"}
+    previous["json"].parent.mkdir(parents=True, exist_ok=True)
+    previous["json"].write_bytes(PREVIOUS_JSON.encode("utf-8"))
     return previous
 
 
 def _assert_nothing_was_written(previous: dict[str, Path]) -> None:
     """The previous files are byte for byte what they were, and the failed run left no dated copy next to them."""
-    for kind, path in previous.items():
-        assert path.read_bytes() == (PREVIOUS_JSON if kind == "json" else PREVIOUS_CSV).encode("utf-8")
+    for path in previous.values():
+        assert path.read_bytes() == PREVIOUS_JSON.encode("utf-8")
         assert [dated.name for dated in path.parent.glob("papers_2*")] == []
 
 
@@ -831,9 +822,9 @@ def test_run_saves_the_papers_pubmed_answers_as_before(mock_get, mock_sleep, adh
     assert (summary["status"], summary["records_extracted"], summary["records_transformed"], summary["records_loaded"]) == ("ok", 2, 2, 2)
     saved = json.loads((Path(adhd_etl_instance.output_dir) / "json" / "latest_papers.json").read_text(encoding="utf-8"))
     assert [paper["title"] for paper in saved] == ["A Study on ADHD Interventions.", "Exploring Genetic Markers in ADHD."]
-    for kind, name in (("json", "latest_papers.json"), ("csv", "latest_papers.csv")):
-        folder = Path(adhd_etl_instance.output_dir) / kind
-        assert (folder / name).is_file() and len(list(folder.glob("papers_2*"))) == 1  # the latest file and the dated copy of the run
+    folder = Path(adhd_etl_instance.output_dir) / "json"
+    assert (folder / "latest_papers.json").is_file() and len(list(folder.glob("papers_2*"))) == 1  # the latest file and the dated copy of the run
+    assert not (Path(adhd_etl_instance.output_dir) / "csv").exists()  # no CSV copy: nothing read one (T-379)
     assert _runs_row(adhd_etl_instance)["success"] is True
 
 

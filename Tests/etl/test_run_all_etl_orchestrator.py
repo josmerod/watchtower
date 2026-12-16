@@ -31,7 +31,7 @@ import run_all_etl_orchestrator as orch
 
 def test_every_registered_script_exists() -> None:
     """No dead entries: every path in ETL_SCRIPTS must exist on disk."""
-    assert len(orch.ETL_SCRIPTS) >= 126  # 126 with the two keyed NewsAPI modules (T-407); was 124, and 98 after the RapidAPI mock went (T-204)
+    assert len(orch.ETL_SCRIPTS) >= 125  # 125 with the ADHD publications ETL out of the cycle (T-360); was 126 with the two keyed NewsAPI modules (T-407), 124, and 98 after the RapidAPI mock went (T-204)
     missing = [s for s in orch.ETL_SCRIPTS if not (REPO_ROOT / s).exists()]
     assert missing == [], f"registered but missing on disk: {missing}"
 
@@ -138,6 +138,14 @@ def test_the_adhd_locations_maqueta_is_not_listed() -> None:
     cycle like every other collector nothing reads yet; relist it together with the consumer of its output.
     """
     assert "src/etl/neurodivergent/adhd_friendly_locations_etl.py" not in orch.ETL_SCRIPTS
+
+
+def test_the_adhd_publications_etl_is_not_listed() -> None:
+    """adhd_publications_etl.py left the cycle on the user's decision (T-360): it read the whole history set of a PubMed query every
+    cycle, for a dormant tab. The module stays on disk, out of the cycle; relist it together with the consumer of its output.
+    """
+    assert "src/etl/adhd/adhd_publications_etl.py" not in orch.ETL_SCRIPTS
+    assert (REPO_ROOT / "src/etl/adhd/adhd_publications_etl.py").exists()
 
 
 def test_dead_product_hunt_etl_is_gone() -> None:

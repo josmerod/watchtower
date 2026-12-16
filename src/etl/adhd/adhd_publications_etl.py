@@ -3,8 +3,6 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-import pandas as pd
-
 from src.etl.base import BaseETL  # BaseETL should handle logger and output_dir
 from src.models.adhd import ADHDPublication
 from src.utils.file_system import write_json_whole
@@ -16,24 +14,41 @@ from src.utils.file_system import write_json_whole
 
 ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+# The contact address NCBI asks every client to send, the first of these the environment holds: the same address OpenAlex and Crossref
+# get (T-360). The user's, and never written here; until they set one the requests go without it.
+CONTACT_ENV = ("OPENALEX_MAILTO", "CROSSREF_MAILTO")
+
+
+def _contact_email() -> str:
+    """The contact address the user set, or an empty string."""
+    for name in CONTACT_ENV:
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return ""
 
 
 class ADHDPublicationETL(BaseETL):
     def __init__(self, name: str = "adhd_publications", **kwargs):
         super().__init__(name=name, **kwargs)
-        # self.base_dir, self.processed_dir, self.json_dir, self.csv_dir are removed
+        # self.base_dir, self.processed_dir and self.json_dir are removed
         # os.makedirs for these is also removed, BaseETL handles output_dir
 
     def extract(self):
         self.logger.info("Starting PubMed data extraction for ADHD publications.")
         search_terms = 'ADHD OR "Attention Deficit Hyperactivity Disorder"'
 
+        # NCBI asks every client to name itself; no key is involved
+        client: dict[str, str] = {"tool": "watchtower"}
+        if contact := _contact_email():
+            client["email"] = contact
+
         esearch_params = {
             "db": "pubmed",
             "term": search_terms,
             "retmax": "10",  # The answer lists ten PMIDs; eFetch below reads the history set through the WebEnv, not this list
             "usehistory": "y",
-            "tool": "watchtower",  # NCBI asks every client to name itself; no key is involved
+            **client,
         }
 
         # fetch_url(): the session of the base class, a 30 s timeout, three attempts on a connection error, and it raises for an error
@@ -66,7 +81,7 @@ class ADHDPublicationETL(BaseETL):
             "query_key": query_key,
             "rettype": "abstract",
             "retmode": "xml",
-            "tool": "watchtower",
+            **client,
         }
 
         # As with eSearch (T-455): the error of the request goes out as it was raised, and the stage says the failure once
@@ -220,14 +235,12 @@ class ADHDPublicationETL(BaseETL):
             return
 
         json_dir = os.path.join(self.output_dir, "json")
-        csv_dir = os.path.join(self.output_dir, "csv")
         os.makedirs(json_dir, exist_ok=True)
-        os.makedirs(csv_dir, exist_ok=True)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         papers_dict_list = [paper.model_dump() for paper in data]
 
-        # JSON Saving. Both blocks log a failed write and raise it: BaseETL.run() retries the stage and records a
+        # JSON saving. Both clauses log a failed write and raise it: BaseETL.run() retries the stage and records a
         # failed run when it persists. Logged and swallowed, as until T-359, a failed write ended as a successful run.
         try:
             json_file_path = os.path.join(json_dir, f"papers_{timestamp}.json")
@@ -244,29 +257,7 @@ class ADHDPublicationETL(BaseETL):
             self.logger.error(f"An unexpected error occurred during JSON saving: {e}")
             raise
 
-        # CSV Saving
-        try:
-            df = pd.DataFrame(papers_dict_list)
-            if "authors" in df.columns:
-                df["authors"] = df["authors"].apply(lambda x: ", ".join(x) if isinstance(x, list) else x)
-
-            csv_file_path = os.path.join(csv_dir, f"papers_{timestamp}.csv")
-            df.to_csv(csv_file_path, index=False, encoding="utf-8")
-            self.logger.info(f"Successfully saved {len(df)} papers to {csv_file_path}")
-
-            latest_csv_file_path = os.path.join(csv_dir, "latest_papers.csv")
-            df.to_csv(latest_csv_file_path, index=False, encoding="utf-8")
-            self.logger.info(f"Successfully updated latest_papers.csv at {latest_csv_file_path}")
-        # pandas 3.x removed errors.PandasError; to_csv failures surface as
-        # OSError/ValueError, both logged and raised here (anything else by the clause below)
-        except (OSError, ValueError) as e:
-            self.logger.error(f"Error saving CSV file: {e}")
-            raise
-        except Exception as e:
-            self.logger.error(f"An unexpected error occurred during CSV saving: {e}")
-            raise
-
-        self.logger.info(f"Load process completed for {len(data)} papers. Latest files are at: {latest_json_file_path} and {latest_csv_file_path}")
+        self.logger.info(f"Load process completed for {len(data)} papers. Latest file is at: {latest_json_file_path}")
 
 
 if __name__ == "__main__":

@@ -109,7 +109,8 @@ ETL_SCRIPTS = [
     # (intelligence/security_feeds_etl removed: exact duplicate of the newer
     #  src/etl/security/security_feeds_etl.py, whose output feeds the Security tab)
     # ADHD & Neurodivergent
-    "src/etl/adhd/adhd_publications_etl.py",
+    # adhd/adhd_publications_etl.py left out of the cycle (T-360): it read the whole history set of a PubMed query every
+    # cycle, for a dormant tab. The module stays on disk, out of the cycle.
     # neurodivergent/adhd_friendly_locations_etl.py left out of the cycle (T-360):
     # maqueta — su salida nadie la lee. The module stays on disk, out of the cycle
     # like every other collector nothing reads yet.
