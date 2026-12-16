@@ -162,10 +162,10 @@ def utc_now_iso(now: datetime | None = None) -> str:
     return moment.astimezone(UTC).isoformat()
 
 
-def tracker_paths(name: str) -> tuple[str, str]:
-    """The JSON and the CSV a tracker writes under data/games/."""
+def tracker_paths(name: str) -> str:
+    """The JSON a tracker writes under data/games/."""
     folder = os.path.join(get_project_root(), "data/games")
-    return os.path.join(folder, f"{name}.json"), os.path.join(folder, f"{name}.csv")
+    return os.path.join(folder, f"{name}.json")
 
 
 def previous_records(name: str) -> list[dict[str, Any]]:
@@ -178,7 +178,7 @@ def previous_records(name: str) -> list[dict[str, Any]]:
     Raises:
         ETLError: The file of the run before is there and cannot be read whole.
     """
-    json_path, _ = tracker_paths(name)
+    json_path = tracker_paths(name)
     return read_previous(json_path, what="list of records", shape=list, each=dict, logger=logger) or []
 
 
@@ -190,7 +190,7 @@ def note_run_without_key(what: str, env_key: str, output_name: str) -> None:
     file has outlived its key, nothing rewrites it, and the line is the only place that says so (T-394). The
     file is named by its name: no path and no address goes into the log.
     """
-    if os.path.exists(tracker_paths(output_name)[0]):
+    if os.path.exists(tracker_paths(output_name)):
         logger.warning(f"{what} ETL skipped: {env_key} is not set, and the file an earlier run wrote with it ({output_name}.json) is still on disk: the file has outlived its key and nothing renews it")
     else:
         logger.info(f"{what} ETL skipped: {env_key} is not set")
@@ -227,24 +227,23 @@ def key_shop_record(**fields: Any) -> dict[str, Any]:
 
 
 def save_frame(frame: pd.DataFrame, name: str) -> bool:
-    """Write *frame* to data/games/<name>.json and .csv; False when a write failed.
+    """Write *frame* to data/games/<name>.json; False when a write failed.
 
     The JSON is replaced in one step, so a failed write leaves the previous file whole for the dashboard.
     """
-    json_path, csv_path = tracker_paths(name)
+    json_path = tracker_paths(name)
     partial_path = f"{json_path}.partial"
     try:
         ensure_directories(["data/games"])
         frame.to_json(partial_path, orient="records", date_format="iso")
         os.replace(partial_path, json_path)
-        frame.to_csv(csv_path, index=False, sep="|", date_format="%Y-%m-%dT%H:%M:%SZ")
     except OSError as e:
         logger.error(f"Error saving {name} data: {e}", exc_info=True)
         return False
-    except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
+    except Exception as e:  # broad by design: pandas DataFrame serialization of scraped data
         logger.error(f"An unexpected error occurred while saving {name}: {e}", exc_info=True)
         return False
-    logger.info(f"{name} saved to {json_path} and {csv_path}")
+    logger.info(f"{name} saved to {json_path}")
     return True
 
 

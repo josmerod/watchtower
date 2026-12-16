@@ -283,7 +283,7 @@ def collect(api_key: str, previous: list[dict[str, Any]], now_iso: str) -> list[
 
 def save(records: list[dict[str, Any]], name: str) -> None:
     """Write the records to data/games/<name>.json, whole or not at all; OSError when the file could not be written."""
-    json_path, _ = tracker_paths(name)
+    json_path = tracker_paths(name)
     ensure_directories(["data/games"])
     write_json_whole(json_path, records)
     logger.info(f"{name}.json: {len(records)} records")

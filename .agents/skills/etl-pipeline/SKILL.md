@@ -85,10 +85,11 @@ Steps 1–5, plus:
 | Failure | a stage raises `ETLError` after its retries, so the script exits 1 | a failed request propagates and a run that read nothing raises before writing, so the script exits 1 (PR 108 and PR 109); an aggregator fails only when nothing at all could be read |
 | Fits when | the source is flaky or heavy and you want that machinery | fetch → normalize → write the files a tab reads |
 
-Of the 124 entries on 2026-12-06 — one watcher among them —
-the 123 ETLs split into 35 in the `BaseETL` family and 88 plain. Copy a
+Of the 124 entries on 2026-12-16 — one watcher among them —
+the 123 ETLs split into 34 in the `BaseETL` family and 89 plain. Copy a
 sibling of the subpackage you are editing: its style, output path and file
-name are the convention there.
+name are the convention there. Write JSON only: a CSV copy of the data has
+no reader, and `Tests/unit/test_etl_csv_writers.py` fails on one.
 
 ### `BaseETL` — a complete file, then its registration
 

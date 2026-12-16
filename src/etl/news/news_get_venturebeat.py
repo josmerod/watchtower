@@ -9,7 +9,6 @@ Usage:
 
 Output:
     - JSON file: data/news/venturebeat_latest.json
-    - CSV file: data/news/venturebeat_latest.csv
 
 The feeds are asked for with ``requests`` and a browser's User-Agent (``SCRAPER_DEFAULT_USER_AGENT``), one request each
 and a second apart. They keep that one: the project's own agent (``WATCHTOWER_USER_AGENT``) got 429 on each of the six feeds
@@ -418,7 +417,7 @@ def _check_enterprise_relevance(text: str) -> bool:
 
 
 def save_venturebeat_entries(entries: list[dict[str, Any]]) -> None:
-    """Saves VentureBeat RSS feed entries to JSON and CSV in the data/news directory.
+    """Saves VentureBeat RSS feed entries to JSON in the data/news directory.
 
     Args:
         entries: List of VentureBeat RSS entry dictionaries.
@@ -436,42 +435,17 @@ def save_venturebeat_entries(entries: list[dict[str, Any]]) -> None:
 
     # Save timestamped files
     json_file = os.path.join(output_dir, f"venturebeat_{timestamp}.json")
-    csv_file = os.path.join(output_dir, f"venturebeat_{timestamp}.csv")
 
     # Save latest files (overwrite)
     latest_json = os.path.join(output_dir, "venturebeat_latest.json")
-    latest_csv = os.path.join(output_dir, "venturebeat_latest.csv")
 
     # Save JSON files
     write_json_whole(json_file, entries)
 
     write_json_whole(latest_json, entries)
 
-    # Save CSV files
-    if entries:
-        import csv
-
-        # Flatten complex fields for CSV
-        csv_entries = []
-        for entry in entries:
-            csv_entry = entry.copy()
-            # Convert lists to comma-separated strings
-            for field in ["categories", "industry_focus", "technology_trend"]:
-                if isinstance(csv_entry.get(field), list):
-                    csv_entry[field] = ", ".join(csv_entry[field])
-            csv_entries.append(csv_entry)
-
-        fieldnames = csv_entries[0].keys() if csv_entries else []
-
-        # Save both timestamped and latest CSV files
-        for csv_path in [csv_file, latest_csv]:
-            with open(csv_path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(csv_entries)
-
-    logger.info(f"Saved {len(entries)} VentureBeat entries to {json_file} and {csv_file}")
-    logger.info(f"Latest files updated: {latest_json} and {latest_csv}")
+    logger.info(f"Saved {len(entries)} VentureBeat entries to {json_file}")
+    logger.info(f"Latest files updated: {latest_json}")
 
 
 def main():

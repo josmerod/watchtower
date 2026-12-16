@@ -2,7 +2,8 @@
 
 Fetches the trending models from the Replicate API. Requires `REPLICATE_API_TOKEN`: without it the module says so
 once and ends with the exit code 0. With it, a run that reads nothing because the API refused, did not answer or
-answered another shape ends with the exit code 1. An empty collection is the only empty answer.
+answered another shape ends with the exit code 1. An empty collection is the only empty answer. The Tech Radar reads
+the file (T-407).
 """
 
 from __future__ import annotations
@@ -56,12 +57,18 @@ def fetch_replicate_trending() -> list[dict[str, Any]]:
         model = it.get("model") if isinstance(it, dict) else None
         if not isinstance(model, dict):
             continue
+        name, owner, url = model.get("name", ""), model.get("owner", ""), model.get("url", "")
+        tags = it.get("tags", [])
         items.append(
             {
-                "name": model.get("name", ""),
-                "owner": model.get("owner", ""),
-                "url": model.get("url", ""),
-                "tags": it.get("tags", []),
+                # Shaped as the Ollama records the Tech Radar reads (T-075): its column shows them since T-407
+                "title": f"{owner}/{name}" if owner else name,
+                "link": url,
+                "summary": " · ".join(tag for tag in tags if isinstance(tag, str)) if isinstance(tags, list) else "",
+                "name": name,
+                "owner": owner,
+                "url": url,
+                "tags": tags,
                 "platform": "replicate",
                 "content_type": "model",
                 "fetched_at": datetime.now(UTC).isoformat(),

@@ -154,18 +154,19 @@ def test_radar_missing_all_files(data_dir: Path):
     assert response.headers["cache-control"] == "no-store"
 
 
-def test_radar_multi_file_source_dedupe(data_dir: Path):
-    """A source reading several files dedupes across them (reddit_pulse)."""
-    _write(data_dir, "reddit_unified/SelfHosted_latest.json", [{"title": "Shared post", "link": "https://reddit/1", "published": "2026-08-27T00:00:00Z"}])
+def test_radar_multi_file_source_dedupe(data_dir: Path, monkeypatch):
+    """A source reading several files dedupes across them. No source of the table reads several today (the community pulse of Reddit, which did, left with T-260): a made-up one stands in."""
+    monkeypatch.setattr(public_api, "RADAR_SOURCES", [{"key": "made_up", "files": ["made_up/first_latest.json", "made_up/second_latest.json"], "category": "Made up"}])
+    _write(data_dir, "made_up/first_latest.json", [{"title": "Shared entry", "link": "https://example.invalid/1", "published": "2026-08-27T00:00:00Z"}])
     _write(
         data_dir,
-        "reddit_unified/homelab_latest.json",
-        [{"title": "Shared post", "link": "https://reddit/1", "published": "2026-08-28T00:00:00Z"}, {"title": "Homelab only", "url": "https://reddit/2", "published": "2026-08-26T00:00:00Z"}],
+        "made_up/second_latest.json",
+        [{"title": "Shared entry", "link": "https://example.invalid/1", "published": "2026-08-28T00:00:00Z"}, {"title": "Second only", "url": "https://example.invalid/2", "published": "2026-08-26T00:00:00Z"}],
     )
     body = client.get("/api/v1/radar").json()
     assert body["count"] == 2
-    assert {i["title"] for i in body["items"]} == {"Shared post", "Homelab only"}
-    assert all(i["category"] == "Self-Hosting" for i in body["items"])
+    assert {i["title"] for i in body["items"]} == {"Shared entry", "Second only"}
+    assert all(i["category"] == "Made up" for i in body["items"])
 
 
 def test_radar_reads_a_date_without_a_zone_as_utc_whatever_the_zone_of_the_machine(data_dir: Path, monkeypatch: pytest.MonkeyPatch):

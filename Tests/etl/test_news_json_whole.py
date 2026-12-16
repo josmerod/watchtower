@@ -34,7 +34,7 @@ PREVIOUS = b'[{"title": "yesterday"}]'
 
 
 def _records(day: str) -> list[dict[str, Any]]:
-    """Two records of a run of ``day``, with the fields the CSV copies of the modules read."""
+    """Two records of a run of ``day``, with the fields the news modules read."""
     return [
         {
             "title": f"{day} {index}: {TITLE}",

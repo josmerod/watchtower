@@ -1,30 +1,24 @@
 """The «XTeink» subtab of Knowledge Garden (T-133).
 
-The subtab merges two sources: the posts of r/xteinkereader, r/XTEINK and
-r/xteinkHax, and the releases of the third-party firmwares Duet, VCodex and
-BookFusion Ink. It follows the pattern of the other thirteen (lazy table, one
-controller, ``prevent_initial_call=True``), sits last on the bar and is built
+The subtab shows the releases of the third-party firmwares Duet, VCodex and
+BookFusion Ink. Until 2026-12-16 it merged them with the posts of three
+subreddits of Xteink readers; Reddit is hidden from the panel since (T-260:
+its feeds answer nothing, and the user has no app for its JSON API). It
+follows the pattern of the other thirteen (lazy table, one controller,
+``prevent_initial_call=True``), sits last on the bar but one and is built
 from ``KNOWLEDGE_TAB_DEFINITIONS`` like its siblings: nothing in the tab module
 names it. The callbacks are driven through Dash's real endpoint, as the browser
 would. Fixture-based: the data loader and the saved-items file are replaced, so
 nothing reads ``data/`` and nothing touches the network.
 
-The records have the shape their ETLs store: ``src/etl/news/reddit_unified_etl.py``
-(no ``source`` of their own) and ``src/etl/news/xteink_firmware_etl.py``.
-
-The posts are an optional source (T-249): the file may not exist yet, and then
-it loads as empty without the subtab saying "sin datos" as a whole, because the
-releases are there to show. Only with neither of the two is the subtab empty.
+The records have the shape their ETL stores: ``src/etl/news/xteink_firmware_etl.py``.
 """
 
-import json
-import logging
 from pathlib import Path
 
 import dash
 import pytest
 
-from src.etl.news import reddit_unified_etl as reddit
 from src.etl.news import xteink_firmware_etl as firmware
 from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG, format_article_date
 from src.watchers.data_freshness_watcher import SOURCE_FILES
@@ -32,13 +26,8 @@ from src.web.dashboard.components import knowledge_garden_tab as tab
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.saved_items import SAVE_CANDIDATES
 
-SEARCH = "knowledge-search-reddit_xteink-xteink_firmware"
+SEARCH = "knowledge-search-xteink_firmware"
 SUBTAB = "knowledge-tab-xteink"
-
-
-def _post(subreddit: str, title: str, url: str, published: str) -> dict:
-    """A record as ``reddit_unified_etl`` stores it: the subreddit and its category, no source of its own."""
-    return {"subreddit": subreddit, "title": title, "url": url, "published": published, "summary": "submitted by /u/reader [link] [comments]", "author": "/u/reader", "fetch_method": "rss", "category": "xteink"}
 
 
 def _release(key: str, name: str, title: str, version: str, url: str, published: str, summary: str) -> dict:
@@ -46,11 +35,6 @@ def _release(key: str, name: str, title: str, version: str, url: str, published:
     return {"id": f"{key}/{version}", "firmware": name, "version": version, "title": title, "url": url, "published": published, "summary": summary, "source": name, "author": name}
 
 
-POSTS = [
-    _post("xteinkereader", "Duet alpha.9 on an X3: small caps render fine", "https://www.reddit.com/r/xteinkereader/comments/1q9a001/duet_alpha9_on_an_x3/", "2026-11-29T09:10:00+00:00"),
-    _post("XTEINK", "X4 ghosting after the BookFusion update", "https://www.reddit.com/r/XTEINK/comments/1q9a002/x4_ghosting/", "2026-11-28T21:05:00+00:00"),
-    _post("xteinkHax", "VCodex stable page numbers on the X3", "https://www.reddit.com/r/xteinkHax/comments/1q9a003/vcodex_page_numbers/", "2026-11-27T08:00:00+00:00"),
-]
 INK_NOTES = "Newest build of the index (commit 0513665, over the air). Channels: stable 20261118.0 (2026-11-18) · beta 20261126.3 (2026-11-26) · canary 20261126.3 (2026-11-26)."
 VCODEX_NOTES = "Changes Add optional Stable Page Numbers (EPUB) using CrossInk/Inky x-locations metadata: a fixed whole-book reference total with an approximate current page."
 DUET_NOTES = "Duet Alpha.9 updates the shared X3/X4 hardware layer to the current FreeInk SDK, adds support for newer display-controller variants and safer power handling."
@@ -60,23 +44,16 @@ RELEASES = [
     _release("duet", "Duet", "Duet v0.1.0-alpha.9", "v0.1.0-alpha.9", "https://github.com/lauren-alexandra/duet-xteink/releases/tag/v0.1.0-alpha.9", "2026-08-05T00:57:25+00:00", DUET_NOTES),
 ]
 
-# What a row shows, newest first across both sources: title, link, the Source column, the Date column.
-# A Reddit record carries no source: the column names the garden's source for it.
+# What a row shows, newest first: title, link, the Source column, the Date column.
 ROWS = [
-    (POSTS[0]["title"], POSTS[0]["url"], "Reddit XTeink", "2026-11-29 09:10 UTC"),
-    (POSTS[1]["title"], POSTS[1]["url"], "Reddit XTeink", "2026-11-28 21:05 UTC"),
-    (POSTS[2]["title"], POSTS[2]["url"], "Reddit XTeink", "2026-11-27 08:00 UTC"),
     ("BookFusion Ink 20261126.3", RELEASES[0]["url"], "BookFusion Ink", "2026-11-26 00:00 UTC"),
     ("1.6.5.7-cpr-vcodex", RELEASES[1]["url"], "VCodex", "2026-10-23 13:36 UTC"),
     ("Duet v0.1.0-alpha.9", RELEASES[2]["url"], "Duet", "2026-08-05 00:57 UTC"),
 ]
-NEWEST_FIRST_DATES = ["2026-11-29T09:10:00+00:00", "2026-11-28T21:05:00+00:00", "2026-11-27T08:00:00+00:00", "2026-11-26T00:00:00+00:00", "2026-10-23T13:36:01+00:00", "2026-08-05T00:57:25+00:00"]
+NEWEST_FIRST_DATES = ["2026-11-26T00:00:00+00:00", "2026-10-23T13:36:01+00:00", "2026-08-05T00:57:25+00:00"]
 
 # An item of a source that is not on this subtab.
 OTHER = {"title": "A post with a description", "url": "http://example.com/01", "source": "LessWrong", "published": "2026-12-01T00:00:00+00:00", "description": "Nothing of it belongs here"}
-
-# The rows that remain when the posts are empty (T-249): the three releases.
-RELEASE_ROWS = [row for row in ROWS if row[2] != "Reddit XTeink"]
 
 
 @pytest.fixture
@@ -111,8 +88,8 @@ def _app_with(monkeypatch, data: dict[str, list[dict]]) -> dash.Dash:
 
 @pytest.fixture
 def app(saved_file, monkeypatch):
-    """The Knowledge Garden app over fixture data, as its repositories hand it to the tab: the two XTeink sources and another one."""
-    return _app_with(monkeypatch, {"reddit_xteink": _loaded("reddit_xteink", POSTS), "xteink_firmware": _loaded("xteink_firmware", RELEASES), "lesswrong": _loaded("lesswrong", [OTHER])})
+    """The Knowledge Garden app over fixture data, as its repositories hand it to the tab: the XTeink source and another one."""
+    return _app_with(monkeypatch, {"xteink_firmware": _loaded("xteink_firmware", RELEASES), "lesswrong": _loaded("lesswrong", [OTHER])})
 
 
 # --- Trees as Dash serializes them: dictionaries, lists and strings ---
@@ -237,42 +214,39 @@ def _open(app, search: str | None = None) -> dict:
 # --- The subtab and its wiring ---
 
 
-def test_the_subtab_is_the_last_one_after_rss_feeds(app):
+def test_the_subtab_is_the_last_one_but_one(app):
     labels = [definition["label"] for definition in tab.KNOWLEDGE_TAB_DEFINITIONS]
 
     assert labels[-3:] == ["RSS Feeds", "XTeink", "Impresión 3D"]  # T-152: "Impresión 3D" closes the bar now; XTeink still follows RSS Feeds
     (definition,) = [definition for definition in tab.KNOWLEDGE_TAB_DEFINITIONS if definition["label"] == "XTeink"]
-    assert definition["keys"] == ["reddit_xteink", "xteink_firmware"]
+    assert definition["keys"] == "xteink_firmware"  # alone since T-260: the posts of the subreddits are hidden with Reddit
     layout = _json(app.layout)
     (subtab,) = [item for item in _components(layout, "Tab") if item["props"].get("tab_id") == SUBTAB]
     assert subtab["props"]["label"] == "XTeink"
     (box,) = [item for item in _components(layout) if item["props"].get("id") == SEARCH]
-    assert box["props"]["placeholder"] == "Buscar en XTeink…"
+    assert box["props"]["placeholder"] == "Buscar en XTeink Firmware…"  # the name of its one source, as on every one-source subtab
     assert box["props"]["debounce"] == tab.KG_SEARCH_DEBOUNCE_MS
 
 
-def test_the_subtab_reads_the_files_the_etls_write():
-    posts = KNOWLEDGE_SOURCES_CONFIG["reddit_xteink"]
+def test_the_subtab_reads_the_file_the_etl_writes():
     releases = KNOWLEDGE_SOURCES_CONFIG["xteink_firmware"]
 
-    assert posts["name"] == "Reddit XTeink" and Path(posts["path"]).parts[-3:] == ("data", "reddit_unified", "reddit_xteink_latest.json")
     assert releases["name"] == "XTeink Firmware" and Path(releases["path"]).parts[-3:] == ("data", "xteink", "xteink_firmware_latest.json")
     assert firmware.OUTPUT_SUBDIR == "data/xteink"
-    assert {name for name, config in reddit.SUBREDDITS_CONFIG.items() if config["category"] == "xteink"} == {"xteinkereader", "XTEINK", "xteinkHax"}
 
 
-def test_the_watch_lists_both_files():
-    """Each file has its entry (the guard of T-213 on the integration branch), dated by its newest item."""
+def test_the_watch_keeps_the_row_of_the_hidden_posts_next_to_the_one_of_the_releases():
+    """T-260: Reddit is hidden from the panel, not from the freshness watcher — its files stay on disk and the ETL in the cycle, so their age is still said."""
     by_path = {entry["path"]: entry for entry in SOURCE_FILES}
 
     assert (by_path["reddit_unified/reddit_xteink_latest.json"]["key"], by_path["reddit_unified/reddit_xteink_latest.json"]["content_date"]) == ("reddit_xteink", "published")
     assert (by_path["xteink/xteink_firmware_latest.json"]["key"], by_path["xteink/xteink_firmware_latest.json"]["content_date"]) == ("xteink_firmware", "published")
 
 
-def test_every_source_of_the_subtab_has_its_health_dot(app):
-    titles = [item["props"]["title"] for item in _components(_json(app.layout), "Span") if str(item["props"].get("title", "")).startswith(("Reddit XTeink:", "XTeink Firmware:"))]
+def test_the_source_of_the_subtab_has_its_health_dot(app):
+    titles = [item["props"]["title"] for item in _components(_json(app.layout), "Span") if str(item["props"].get("title", "")).startswith("XTeink Firmware:")]
 
-    assert len(titles) == 2
+    assert len(titles) == 1
 
 
 def test_the_table_is_not_built_until_the_subtab_is_opened(app):
@@ -307,16 +281,16 @@ def test_another_subtab_does_not_reach_the_xteink_controller(app):
     assert _actuate(app, activate=0, changed=f"{SEARCH}-activate.data") == {}
 
 
-# --- Rows: the posts and the releases together ---
+# --- Rows: the releases ---
 
 
-def test_opening_the_subtab_shows_posts_and_releases_newest_first(app):
+def test_opening_the_subtab_shows_the_releases_newest_first(app):
     answer = _open(app)
     results = answer[f"{SEARCH}-results"]["children"]
 
     assert answer[f"{SEARCH}-page"] == {"data": 1}
     assert answer[f"{SEARCH}-view"] == {"data": "list"}
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 6 de 6 · Página 1 de 1"
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 3 de 3 · Página 1 de 1"
     assert answer[f"{SEARCH}-prev"] == {"disabled": True}
     rows = _rows(results)
     assert [row["props"]["data-kg-date"] for row in rows] == NEWEST_FIRST_DATES
@@ -331,78 +305,54 @@ def test_opening_the_subtab_shows_posts_and_releases_newest_first(app):
     assert "LessWrong" not in _text(results) and OTHER["description"] not in _text(results)  # nothing of the other sources leaks in
 
 
-def test_the_cards_show_the_post_summaries_and_the_release_notes(app):
+def test_the_cards_show_the_release_notes(app):
     _open(app)
     answer = _actuate(app, clicks="view-toggle", view="list", page=1, changed=f"{SEARCH}-view-toggle.n_clicks")
 
     assert answer[f"{SEARCH}-view"] == {"data": "cards"}
     assert answer[f"{SEARCH}-view-toggle"]["children"] == "☰ Lista"
     cards = _cards(answer[f"{SEARCH}-results"]["children"])
-    assert len(cards) == 6
+    assert len(cards) == 3
     for card, (title, url, source, date) in zip(cards, ROWS, strict=True):
         text = _text(card)
         (link,) = _links(card)
         assert link["props"]["href"] == url and title in text and source in text and date in text
-    assert INK_NOTES in _text(cards[3]) and VCODEX_NOTES in _text(cards[4]) and DUET_NOTES in _text(cards[5])
-    assert "submitted by /u/reader [link] [comments]" in _text(cards[0])
+    assert INK_NOTES in _text(cards[0]) and VCODEX_NOTES in _text(cards[1]) and DUET_NOTES in _text(cards[2])
 
 
-def test_a_search_looks_through_posts_and_releases(app):
+def test_a_search_looks_through_the_releases(app):
     answer = _open(app, search="vcodex")
 
     rows = _rows(answer[f"{SEARCH}-results"]["children"])
-    assert [_concat(_links(row)[0]) for row in rows] == [POSTS[2]["title"], "1.6.5.7-cpr-vcodex"]
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 2 de 2 · Página 1 de 1"
-    assert "🌱 2 resultados para «vcodex»" in _text(answer[f"{SEARCH}-results"]["children"])
-    assert ["".join(_visible(mark)) for mark in _components(rows[0], "Mark")] == ["VCodex"]  # what was typed is highlighted in both sources
-    assert ["".join(_visible(mark)) for mark in _components(rows[1], "Mark")] == ["vcodex"]
+    assert [_concat(_links(row)[0]) for row in rows] == ["1.6.5.7-cpr-vcodex"]
+    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 1 de 1 · Página 1 de 1"
+    assert "🌱 1 resultados para «vcodex»" in _text(answer[f"{SEARCH}-results"]["children"])
+    assert ["".join(_visible(mark)) for mark in _components(rows[0], "Mark")] == ["vcodex"]  # what was typed is highlighted
 
 
-def test_the_garden_wide_search_covers_both_sources(app):
+def test_the_garden_wide_search_covers_the_releases(app):
     search = _callback(app, "kg-global-results.children")
 
     answer = _post_endpoint(app, search, {"kg-global-search-input.value": "vcodex"}, ["kg-global-search-input.value"])
 
     shown = _concat(answer["kg-global-results"]["children"])
-    assert "2 resultados en 2 fuentes para 'vcodex'" in shown
-    assert "Reddit XTeink" in shown and "XTeink Firmware" in shown
-    assert POSTS[2]["title"] in shown and "1.6.5.7-cpr-vcodex" in shown
+    assert "🌱 1 resultados en 1 fuentes para 'vcodex'" in shown
+    assert "XTeink Firmware" in shown and "Reddit" not in shown
+    assert "1.6.5.7-cpr-vcodex" in shown
 
 
-def test_starring_a_post_or_a_release_saves_its_link(app):
+def test_starring_a_release_saves_its_link(app):
     _open(app)
 
-    assert len(SAVE_CANDIDATES) == 6
+    assert len(SAVE_CANDIDATES) == 3
     by_title = {candidate["title"]: candidate for candidate in SAVE_CANDIDATES.values()}
-    assert by_title[POSTS[0]["title"]]["url"] == POSTS[0]["url"]
     assert by_title["BookFusion Ink 20261126.3"]["url"] == "https://bookfusion.ink/app.html"
     assert all(candidate["tab"] == "knowledge_garden" for candidate in SAVE_CANDIDATES.values())
 
 
-# --- The posts are an optional source: no file yet is not "sin datos" for the subtab (T-249) ---
-
-
-def test_the_config_marks_the_posts_optional_and_the_releases_not():
-    assert KNOWLEDGE_SOURCES_CONFIG["reddit_xteink"]["optional"] is True
-    assert "optional" not in KNOWLEDGE_SOURCES_CONFIG["xteink_firmware"]
-
-
-def test_without_the_posts_the_subtab_shows_the_releases_and_no_empty_notice(monkeypatch):
-    application = _app_with(monkeypatch, {"reddit_xteink": [], "xteink_firmware": _loaded("xteink_firmware", RELEASES)})
-
-    answer = _open(application)
-    results = answer[f"{SEARCH}-results"]["children"]
-
-    rows = _rows(results)
-    assert [_concat(_links(row)[0]) for row in rows] == [title for title, _url, _source, _date in RELEASE_ROWS]
-    assert [_text(_components(row, "Td")[2]) for row in rows] == ["BookFusion Ink", "VCodex", "Duet"]  # the Source column of each release
-    assert answer[f"{SEARCH}-page-info"]["children"] == "Mostrando 3 de 3 · Página 1 de 1"
-    assert _components(results, "Alert") == []  # one of the two sources is empty, not the subtab
-    assert "todavía" not in _text(results) and "Sin datos" not in _text(results)
-
-
-def test_with_neither_posts_nor_releases_the_empty_notice_shows_once(monkeypatch):
-    application = _app_with(monkeypatch, {"reddit_xteink": [], "xteink_firmware": []})
+def test_without_releases_the_empty_notice_shows_once(monkeypatch):
+    """The file is missing or empty: as for any other source, the subtab says it has no data yet."""
+    application = _app_with(monkeypatch, {"xteink_firmware": []})
 
     answer = _open(application)
     results = answer[f"{SEARCH}-results"]["children"]
@@ -411,36 +361,3 @@ def test_with_neither_posts_nor_releases_the_empty_notice_shows_once(monkeypatch
     assert _rows(results) == [] and _cards(results) == []
     assert answer[f"{SEARCH}-page-info"]["children"] == "Sin elementos."
     assert answer[f"{SEARCH}-prev"] == {"disabled": True} and answer[f"{SEARCH}-next"] == {"disabled": True}
-
-
-def test_a_missing_posts_file_is_logged_as_info_once_and_the_releases_show(tmp_path, monkeypatch, saved_file, caplog):
-    """The path production takes: the controller reads the real repositories, and the posts file was never written."""
-    posts_file = tmp_path / "reddit_xteink_latest.json"
-    releases_file = tmp_path / "xteink_firmware_latest.json"
-    releases_file.write_text(json.dumps(RELEASES), encoding="utf-8")
-    posts = tab.KnowledgeGardenRepository(str(posts_file), "Reddit XTeink", optional=True)  # its logger is read off it, never typed (T-491)
-    releases = tab.KnowledgeGardenRepository(str(releases_file), "XTeink Firmware")
-    monkeypatch.setattr(tab, "_repositories", {"reddit_xteink": posts, "xteink_firmware": releases})
-    tab._knowledge_cache.invalidate()  # the 60 s module cache is shared between tests
-    try:
-        with caplog.at_level(logging.ERROR):
-            application = _build_app()
-            first = _open(application)
-            tab._knowledge_cache.invalidate()
-            second = _open(application)  # opened again: the repositories are read again, still within their cache period
-        assert caplog.records == []  # nothing at ERROR from any logger: the optional source is not an error any more
-        for answer in (first, second):
-            assert [_concat(_links(row)[0]) for row in _rows(answer[f"{SEARCH}-results"]["children"])] == [title for title, _url, _source, _date in RELEASE_ROWS]
-            assert _components(answer[f"{SEARCH}-results"]["children"], "Alert") == []
-
-        for repo in tab._repositories.values():  # a new cache period: each line is written again, once
-            repo.clear_cache()
-        with caplog.at_level(logging.INFO, logger=posts._logger.name):
-            tab._load_all_knowledge_data()
-            tab._load_all_knowledge_data()
-        assert [record.getMessage() for record in caplog.records] == [
-            f"Reddit XTeink: no file yet (optional source, the ETL has not produced it): {posts_file}",
-            f"Loading data from {releases_file}",
-        ]
-    finally:
-        tab._knowledge_cache.invalidate()

@@ -34,7 +34,7 @@ FEEDS = list(etl.RSS_URLS)  # what the module asks, in its order
 URLS = FEEDS
 PUBLISHED = "Thu, 27 Aug 2026 03:37:19 -0500"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["medium_genai.csv", "medium_genai.json"]
+NAMES = ["medium_genai.json"]
 NOTHING = "Medium Generative AI ETL read nothing"
 PAUSES_PER_DEAD_FEED = [5, 5]  # the pause before the second and the third attempt
 PAUSES_AROUND: list[float] = []  # and nothing between two feeds
@@ -397,7 +397,7 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
+    """The file of the last good run. A failed run must leave it as it is."""
     folder = root / "data" / "medium_genai"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -430,7 +430,7 @@ def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.Monke
     articles = json.loads((root / "data" / "medium_genai" / "medium_genai.json").read_text(encoding="utf-8"))
     assert all(set(article) == {"title", "url", "source", "published_at", "summary", "metadata"} and article["metadata"]["api_source"] == "medium_rss" for article in articles)
     folder = root / "data" / "medium_genai"
-    assert (folder / "medium_genai.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+    assert sorted(path.name for path in folder.iterdir()) == NAMES
     assert sleeps == []  # a healthy run never waits
 
 
@@ -652,8 +652,6 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     assert metadata == {"api_source": "medium_rss", "medium_id": GUID, "author": "Ada Lovelace", "tags": ["llm"], "summary": "A plain summary.", "feed_source": URLS[0]}
     directory = root / "data" / "medium_genai"
     assert sorted(path.name for path in directory.iterdir()) == NAMES
-    csv_text = (directory / "medium_genai.csv").read_text(encoding="utf-8")
-    assert csv_text.startswith("title,url,source,published_at,summary,metadata") and TITLE in csv_text
 
 
 @pytest.mark.parametrize("broken", ["raises", "no entries"])

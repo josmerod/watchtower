@@ -1,7 +1,7 @@
 """Lobsters RSS ETL
 
 Parses the Lobsters technical community RSS feed.
-Outputs canonical latest JSON/CSV under data/news/. Also feeds the Tech
+Outputs canonical latest JSON under data/news/. Also feeds the Tech
 Radar tab's Engineering column (T-070).
 """
 
@@ -95,28 +95,10 @@ def save_lobsters(entries: list[dict[str, Any]]) -> None:
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_file = os.path.join(output_dir, f"lobsters_{ts}.json")
-    csv_file = os.path.join(output_dir, f"lobsters_{ts}.csv")
     latest_json = os.path.join(output_dir, "lobsters_latest.json")
-    latest_csv = os.path.join(output_dir, "lobsters_latest.csv")
 
     write_json_whole(json_file, entries)
     write_json_whole(latest_json, entries)
-
-    if entries:
-        import csv
-
-        flat: list[dict[str, Any]] = []
-        for e in entries:
-            r = e.copy()
-            if isinstance(r.get("categories"), list):
-                r["categories"] = ", ".join(r["categories"])
-            flat.append(r)
-        fieldnames = list(flat[0].keys())
-        for path in (csv_file, latest_csv):
-            with open(path, "w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=fieldnames)
-                w.writeheader()
-                w.writerows(flat)
 
     logger.info("Saved Lobsters latest and timestamped outputs")
 

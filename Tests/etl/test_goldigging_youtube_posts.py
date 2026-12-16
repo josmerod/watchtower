@@ -419,8 +419,6 @@ def test_a_channel_listed_under_two_themes_is_downloaded_once_and_filed_under_bo
     assert youtube.downloads == Counter({handle: 1 for handle in ("shared", "dev-only", "chill-only")})
     assert _titles(project, "aa-dev") == ["dev-only one", "shared one"]  # newest first: shared one is the oldest video of the fixture
     assert _titles(project, "zz-chill") == ["chill-only one", "shared one"]  # the same channel, filed under its second theme
-    for theme in ("aa-dev", "zz-chill"):
-        assert (project / "data" / "youtube" / theme / "youtube_videos.csv").is_file()
 
 
 def test_a_theme_file_keeps_the_record_the_etl_writes(project, youtube):
@@ -1420,7 +1418,6 @@ def test_the_last_shard_composes_the_theme_from_both_parts_newest_first(project,
 
     assert code == 0 and youtube.downloads == {"shared": 1, "dev-only": 1}
     assert _titles(project, "aa-dev") == ["dev-only one", "shared one"]  # shard 1's video is three days old and shard 0's five: newest first over both
-    assert (project / "data" / "youtube" / "aa-dev" / "youtube_videos.csv").exists()
     assert _group_state(project, SECOND_SHARD) == {"aa-dev": STAMP_NOW} and _group_state(project, FIRST_SHARD) == {"aa-dev": STAMP_NOW}
     assert "Compuestos 2 videos del tema aa-dev desde sus 2 fragmentos" in caplog.text
     assert not (etl.part_path("aa-dev", 0).parent / etl._COMPOSE_LOCK).exists() and not list((project / "data" / "youtube" / "aa-dev").glob("*.tmp"))

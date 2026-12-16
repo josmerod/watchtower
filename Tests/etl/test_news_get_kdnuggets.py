@@ -42,7 +42,7 @@ FEED = f"https://{HOST}/feed"
 PUBLISHED = "Fri, 05 Dec 2026 09:00:00 GMT"
 LINK = "https://www.kdnuggets.com/2026/12/a-story/"
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["kdnuggets.csv", "kdnuggets.json"]  # and no dated copy: a run that fails writes none
+NAMES = ["kdnuggets.json"]  # and no dated copy: a run that fails writes none
 CHALLENGE_HEADERS = {"cf-mitigated": "challenge", "Content-Type": "text/html"}
 CHALLENGE_PAGE = b"<html><head><title>Just a moment...</title></head><body></body></html>"
 # What the connection does when it fails: refused, cut while the answer is read, never answered. Each one raises its own class.
@@ -190,7 +190,7 @@ def test_a_feed_with_three_entries_is_saved_as_before(monkeypatch: pytest.Monkey
     ]
     dated = [path for path in folder.iterdir() if path.name not in NAMES]
     assert len(dated) == 1 and dated[0].name.startswith("kdnuggets_2") and dated[0].read_bytes() == (folder / "kdnuggets.json").read_bytes()  # the dated copy of the run
-    assert (folder / "kdnuggets.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == sorted(NAMES + [dated[0].name])
+    assert sorted(path.name for path in folder.iterdir()) == sorted(NAMES + [dated[0].name])
     assert sleeps == []  # a healthy run never waits
 
 

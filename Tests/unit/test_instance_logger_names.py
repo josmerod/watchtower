@@ -23,8 +23,7 @@ from typing import Any
 import pytest
 
 import src.utils.file_system as file_system
-from src.repositories import base_repository, repository_manager
-from src.repositories.repository_manager import AggregatedRepository, RepositoryManager
+from src.repositories import base_repository
 from src.utils import backup_utils, snapshot_retention
 from src.utils.nlp_classifier import NLPContentClassifier
 from src.watchers import arxiv_watcher, base_watcher
@@ -88,12 +87,6 @@ def test_the_logger_of_a_watcher_names_the_module_of_its_class_and_the_watcher(u
     watcher = Watcher(name=NAME, url="https://example.invalid/page")
     assert watcher.logger.name == f"{Watcher.__module__}.{NAME}"
     assert ArxivWatcher(name=NAME).logger.name == f"{arxiv_watcher.__name__}.{NAME}"
-
-
-def test_the_loggers_of_the_managers_name_the_module_the_class_and_the_name() -> None:
-    """What named them before stays, after the path: the class, and the name each was given."""
-    assert RepositoryManager("courses")._logger.name == f"{repository_manager.__name__}.RepositoryManager.courses"
-    assert AggregatedRepository("news", {})._logger.name == f"{repository_manager.__name__}.AggregatedRepository.news"
 
 
 def test_the_logger_of_the_classifier_names_its_module_and_the_classifier(under_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:

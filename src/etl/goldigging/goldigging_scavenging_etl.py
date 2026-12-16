@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import pandas as pd
 from dateutil import parser as date_parser
 
 from src.exceptions.base import error_text
@@ -167,24 +166,22 @@ def process_category(category: str, sources: dict[str, dict[str, str]]) -> tuple
             save_path = Path(get_project_root()) / BASE_OUTPUT_DIR / category
             ensure_directories([str(save_path)])
             json_file = save_path / f"{source_name}_entries.json"
-            csv_file = save_path / f"{source_name}_entries.csv"
-            _write_output(entries, json_file, csv_file)
+            _write_output(entries, json_file)
 
     # Save aggregated category entries
     if all_entries:
         save_path = Path(get_project_root()) / BASE_OUTPUT_DIR
         ensure_directories([str(save_path)])
         json_file = save_path / f"{category}_rss_entries.json"
-        csv_file = save_path / f"{category}_rss_entries.csv"
-        _write_output(all_entries, json_file, csv_file)
+        _write_output(all_entries, json_file)
         logger.info(f"Saved {len(all_entries)} combined entries for category '{category}'")
     else:
         logger.warning(f"No entries fetched for category '{category}'")
     return asked, read, failed
 
 
-def _write_output(entries: list[dict[str, Any]], json_path: Path, csv_path: Path) -> None:
-    """Helper to write JSON and CSV output.
+def _write_output(entries: list[dict[str, Any]], json_path: Path) -> None:
+    """Helper to write JSON output.
 
     Raises:
         ETLError: The JSON file cannot be written (T-506). The error comes out of the helper and of its callers, and the run
@@ -201,12 +198,6 @@ def _write_output(entries: list[dict[str, Any]], json_path: Path, csv_path: Path
         # ``main()``, and the previous files stay as they were.
         logger.error(f"Error writing JSON to {json_path}: {error_text(e)}")
         raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept") from e
-
-    try:
-        df = pd.DataFrame(entries)
-        df.to_csv(csv_path, index=False, encoding="utf-8")
-    except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-        logger.error(f"Error writing CSV to {csv_path}: {error_text(e)}")
 
 
 def main() -> None:

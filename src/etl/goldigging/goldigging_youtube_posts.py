@@ -2,7 +2,7 @@
 
 For every key of ``channels.json`` the ETL reads the channel tabs of its channels with yt-dlp (no credentials), fetches
 the details of the videos published in the last ``DEFAULT_DAYS_LOOKBACK`` days, and writes
-``data/youtube/<theme>/youtube_videos.json`` (and ``.csv``), newest first. The Videos tab and the search read those files.
+``data/youtube/<theme>/youtube_videos.json``, newest first. The Videos tab and the search read those files.
 
 How often a theme is fetched (T-138, T-174): the main themes, the keys under ``aa-``, on every run; every other theme
 once per UTC day. ``data/youtube/etl_state.json`` holds, per theme, when its last fetch that counts ended. A fetch that
@@ -48,7 +48,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import pandas as pd
 import yt_dlp
 
 # Add project root to Python path
@@ -572,7 +571,7 @@ def part_path(topic: str, shard: int) -> Path:
 
 
 def write_theme_files(output_dir: str, videos: list[dict]) -> list[dict]:
-    """Write a theme's JSON file and its CSV, newest first, each through a temporary file: no reader sees half of either.
+    """Write a theme's JSON file, newest first, through a temporary file: no reader sees half of it.
 
     Returns:
         The videos in the order they were written.
@@ -584,12 +583,6 @@ def write_theme_files(output_dir: str, videos: list[dict]) -> list[dict]:
         json.dump(ordered, f, indent=2)
     replace_file(json_file + ".tmp", json_file)
     logger.debug(f"Datos JSON guardados en {json_file}")
-
-    # Also save as CSV for easier viewing (drop description to avoid CSV formatting issues)
-    csv_file = os.path.join(output_dir, "youtube_videos.csv")
-    pd.DataFrame(ordered).drop(columns=["description"], errors="ignore").to_csv(csv_file + ".tmp", index=False)
-    replace_file(csv_file + ".tmp", csv_file)
-    logger.debug(f"Datos CSV guardados en {csv_file}")
     return ordered
 
 
@@ -723,8 +716,7 @@ def process_topic(topic: str, channels: list[str], published_after: str | None =
     processed_videos = write_theme_files(output_dir, processed_videos)
 
     json_file = os.path.join(output_dir, "youtube_videos.json")
-    csv_file = os.path.join(output_dir, "youtube_videos.csv")
-    logger.info(f"Guardados {len(processed_videos)} videos del tema {topic} en {json_file} y {csv_file} ({time.monotonic() - started:.0f} s)")
+    logger.info(f"Guardados {len(processed_videos)} videos del tema {topic} en {json_file} ({time.monotonic() - started:.0f} s)")
     return True
 
 

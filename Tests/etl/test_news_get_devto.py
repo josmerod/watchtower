@@ -35,7 +35,7 @@ ARTICLE = {
     "description": "Hello&nbsp;<b>world</b>",
 }
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["devto.csv", "devto.json"]
+NAMES = ["devto.json"]
 
 
 class _Response:
@@ -64,7 +64,7 @@ def _answer(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[str]:
 
 
 def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
+    """The file of the last good run. A failed run must leave it as it is."""
     folder = root / "data" / "devto"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -147,7 +147,7 @@ def test_an_answer_with_one_article_is_saved_as_before(monkeypatch: pytest.Monke
     }
     assert set(article["metadata"]) == {"api_source", "processed_at"} and article["metadata"]["api_source"] == "devto_public_api"
     assert sleeps == []  # a healthy run never waits
-    assert (folder / "devto.csv").read_bytes() != PREVIOUS and sorted(path.name for path in folder.iterdir()) == NAMES
+    assert sorted(path.name for path in folder.iterdir()) == NAMES
 
 
 def test_the_stamp_of_the_run_names_the_instant_in_utc_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:

@@ -1,6 +1,6 @@
 # Use Case: Itch.io Trending Games
 
-"""Fetches the top sellers of itch.io and saves them as JSON and CSV.
+"""Fetches the top sellers of itch.io and saves them as JSON.
 
 A run that reads nothing fails: the exit code is 1 and the previous files stay where they are. The line of a
 failure names the type of the error, and the HTTP status when there is one: never the message of the exception,
@@ -70,7 +70,7 @@ def _count(count: int, noun: str) -> str:
 
 
 def get_itchio_trending() -> None:
-    """Fetches the top sellers of itch.io and saves them as JSON and CSV.
+    """Fetches the top sellers of itch.io and saves them as JSON.
 
     Extracted values:
     - title: game title, as the card states it
@@ -166,13 +166,10 @@ def get_itchio_trending() -> None:
     ensure_directories(["data/games"])
 
     json_path = os.path.join(output_dir, "itchio_trending.json")
-    csv_path = os.path.join(output_dir, "itchio_trending.csv")
 
     # The table goes through the text pandas makes of it, so the file holds what it always held, written whole
     write_json_whole(json_path, json.loads(df.to_json(orient="records")))
     logger.info(f"Itch.io trending games saved to {json_path}")
-    df.to_csv(csv_path, index=False, sep="|")
-    logger.info(f"Itch.io trending games saved to {csv_path}")
 
 
 def main() -> None:

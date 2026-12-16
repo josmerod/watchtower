@@ -9,7 +9,6 @@ list: three date groups with six of the page's 12 cards, and the pagination: the
 value are the page's own. Nothing here touches the network.
 """
 
-import csv
 import json
 import logging
 import re
@@ -459,7 +458,7 @@ def test_a_second_page_that_is_not_the_list_fails_the_whole_fetch(monkeypatch: p
 # --- A whole run ---
 
 
-def test_script_exits_with_0_and_writes_json_and_csv(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):
+def test_script_exits_with_0_and_writes_json(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):
     _serve(monkeypatch, _Response(_page()), _Response(_page_two()))
 
     assert _run_as_script(futuretools) == 0
@@ -469,38 +468,14 @@ def test_script_exits_with_0_and_writes_json_and_csv(monkeypatch: pytest.MonkeyP
     names = sorted(path.name for path in folder.iterdir())
     stamped = [name for name in names if name.startswith("futuretoolsnews_")]
     assert "futuretoolsnews.json" in names
-    # One JSON file and one CSV file, both named after the time of the run
-    assert len(stamped) == 2 and {Path(name).suffix for name in stamped} == {".json", ".csv"}
+    # One JSON file named after the time of the run
+    assert len(stamped) == 1 and Path(stamped[0]).suffix == ".json"
     stem = Path(stamped[0]).stem
-    assert Path(stamped[1]).stem == stem
     entries = json.loads((folder / "futuretoolsnews.json").read_text(encoding="utf-8"))
     assert [(entry["title"], entry["metadata"]["publisher"], entry["published"]) for entry in entries] == [(title, publisher, published) for title, publisher, published, _ in ENTRIES] + [
         (TITLES[0], "wsj.com", ENTRIES[0][2])
     ]
     assert json.loads((folder / f"{stem}.json").read_text(encoding="utf-8")) == entries  # the dated copy holds the same as the latest one
-    with (folder / f"{stem}.csv").open(encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
-    assert list(rows[0]) == [
-        "source",
-        "source_category",
-        "title",
-        "link",
-        "published",
-        "summary",
-        "author",
-        "categories",
-        "guid",
-        "fetched_at",
-        "platform",
-        "content_type",
-        "language",
-        "region",
-        "api_source",
-        "publisher",
-        "paywalled",
-        "matt_pick",
-    ]
-    assert (rows[0]["publisher"], rows[0]["paywalled"], rows[0]["matt_pick"], rows[0]["categories"]) == ("wsj.com", "True", "False", "")
 
 
 def test_script_exits_with_1_and_writes_nothing_when_the_page_is_not_the_list(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):

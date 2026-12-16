@@ -1,6 +1,6 @@
 # Repository Pattern Implementation
 
-> Trimmed on 2026-11-24. The sections on the `RepositoryManager`-based dashboard integration, the migration path for the dashboard tabs, the benefits and SOLID discussion, the performance figures, the metrics, the sample tests, the next steps and the related Strategy and Dependency Injection patterns were removed: they described deleted code, together with figures, tests and plans that the repository does not contain. The dependency-injection layer that wired up the repository managers, the dashboard `managers/` package and ten dashboard components that used this pattern were deleted in the September 2026 cleanup.
+> Trimmed on 2026-11-24. The sections on the `RepositoryManager`-based dashboard integration, the migration path for the dashboard tabs, the benefits and SOLID discussion, the performance figures, the metrics, the sample tests, the next steps and the related Strategy and Dependency Injection patterns were removed: they described deleted code, together with figures, tests and plans that the repository does not contain. The dependency-injection layer that wired up the repository managers, the dashboard `managers/` package and ten dashboard components that used this pattern were deleted in the September 2026 cleanup. On 2026-12-16 (T-468) `repository_manager.py` went too: `RepositoryManager`, `AggregatedRepository` and the three factories had had no consumer since that cleanup, and the manager of games still named a file that no ETL writes.
 
 ## Overview
 
@@ -11,7 +11,6 @@ Everything lives in `src/repositories/`:
 | File | Contents | Used outside the package by |
 | :-- | :-- | :-- |
 | `base_repository.py` | `BaseRepository`, `RepositoryError`, `CacheEntry`, `DataFrameRepository` | Seven dashboard components, all through `BaseRepository` |
-| `repository_manager.py` | `RepositoryManager`, `AggregatedRepository`, three `create_*_repository_manager()` functions | Nothing |
 | `__init__.py` | Re-exports of the names above | The seven components |
 
 ## `BaseRepository`
@@ -107,17 +106,14 @@ Two components go one step further:
 
 ## Defined but not used outside the package
 
-These are complete and exported from `src.repositories`, but nothing outside the package references them today.
+This is complete and exported from `src.repositories`, but nothing outside the package references it today.
 
 - **`DataFrameRepository`** (`BaseRepository[pd.DataFrame]`) turns the file into a pandas DataFrame, fills missing `default_columns` with `None`, and adds `filter()`, `search()`, `sort()`, `get_unique_values()` and `get_summary()`.
-- **`RepositoryManager`** holds several repositories by key: `register()`, `unregister()`, `get(key, force_refresh=False)`, `get_all(force_refresh=False)`, `refresh_all()`, `clear_cache_all()`, `get_available_repositories()`, `is_available(key)` and `get_summary_all()`.
-- **`AggregatedRepository`** is a `DataFrameRepository` whose `load_data()` concatenates the DataFrames of several repositories and adds a `source` column.
-- **`create_courses_repository_manager()`**, **`create_news_repository_manager()`** and **`create_games_repository_manager()`** build a `RepositoryManager` over a fixed list of files (four course files, three news files, two games files). Five of the nine files they read are referenced nowhere else in `src/`.
 
-Right before the September 2026 cleanup, the only consumer of `RepositoryManager` and of the factory functions was the dependency-injection layer (`src/di/service_registry.py`), which no longer exists.
+Until 2026-12-16 it had company: `RepositoryManager`, `AggregatedRepository` and three factory functions, in `repository_manager.py`. Their only consumer had been the dependency-injection layer deleted in the September 2026 cleanup (T-468).
 
 ## Caveats
 
 - The `BaseRepository` docstring lists thread-safe operations, but nothing in the package takes a lock. Dash can serve callbacks concurrently, so do not rely on that claim.
 - Every live subclass passes `cache_ttl_seconds=3600`, and the cache lives in the dashboard process. The hour is the upper bound: since 2026-11-27 (T-197) the cache also ends when the file on disk is not the one that was read (it keeps the modification time in nanoseconds and the size), so fresh ETL output shows at the next request instead of an hour later. A file that is gone keeps the last copy until the hour is over. `knowledge_garden_tab.py` keeps a second, time-only cache on top of its repositories (`TTLDataCache`, 60 seconds), which is how long a change can take to show there. `tech_radar_tab.py` does not use the pattern: it reads its files with `json.load` under its own `TTLDataCache` (300 seconds).
-- `Tests/unit/test_repository_cache.py` covers `get()` and the cache through `BaseRepository` and `DataFrameRepository`. The operations of `DataFrameRepository` (`filter()`, `search()`, `sort()`, `get_unique_values()`, `get_summary()`) and `RepositoryManager` have no tests.
+- `Tests/unit/test_repository_cache.py` covers `get()` and the cache through `BaseRepository` and `DataFrameRepository`. The operations of `DataFrameRepository` (`filter()`, `search()`, `sort()`, `get_unique_values()`, `get_summary()`) have no tests.

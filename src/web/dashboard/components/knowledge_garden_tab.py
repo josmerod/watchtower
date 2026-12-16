@@ -71,7 +71,7 @@ def _display_source(item: dict[str, Any], fallback_name: str) -> Any:
       Good Devs writes the host of the feed (and ``unknown`` when it could not read it), XTeink Firmware the name of the
       firmware (``Duet``, ``VCodex``, ``BookFusion Ink``), RSS Feeds ``RSS (<feed>)``, Substack ``Substack (<newsletter>)``,
       and each listing of «Impresión 3D» its site (``Printables``, ``MakerWorld``).
-    - An entry that carries no ``source`` (HN Ask, the Reddit listings) shows the name of its source.
+    - An entry that carries no ``source`` (HN Ask) shows the name of its source.
 
     A key no map names shows as it comes. The key is data and stays on the entry: the search of a subtab reads it as it
     is, and so does the line that tells a repository of Open Source Projects from one of Trendshift.
@@ -225,24 +225,23 @@ MAX_ARTICLES_PER_SOURCE = 50  # Limit number of articles displayed per source in
 # ``object``.
 # Podcasts left for the Feeds tab and Product Hunt for Shopping + Scavenging (2026-11-30, T-131 and T-132).
 # T-152: the two listings of the "Impresión 3D" subtab, each with the file of each site.
+# Reddit left on 2026-12-16 (T-260): «Reddit Tech» and «HypeURLs» are gone, and «Open Source» and «XTeink» keep their other source.
 _STL_LISTS: dict[str, list[str]] = {"Populares": ["printables_popular", "makerworld_popular"], "Nuevos": ["printables_newest", "makerworld_newest"]}
 KNOWLEDGE_TAB_DEFINITIONS: list[dict[str, Any]] = [
     {"label": "LessWrong", "keys": "lesswrong", "id": "lw"},
     {"label": "Good Devs", "keys": "gooddevs", "id": "gd"},
     {"label": "Lobsters", "keys": "lobsters", "id": "lobsters"},
-    {"label": "Reddit Tech", "keys": "reddit_tech", "id": "reddit_tech"},
     {"label": "HN Ask", "keys": "hackernews_ask", "id": "hn_ask"},
     # Developer community tab
     {"label": "Dev.to", "keys": "devto", "id": "devto"},
-    {"label": "HypeURLs", "keys": "hypeurls", "id": "hypeurls"},
-    {"label": "Open Source", "keys": ["opensource", "reddit_opensource"], "id": "opensource"},
+    {"label": "Open Source", "keys": "opensource", "id": "opensource"},
     {"label": "Substack", "keys": "substack", "id": "substack"},
     # T-224: "periods" maps each period button of the Trendshift subtab to its source; "keys" is the daily ranking,
     # the one on screen when the subtab opens.
     {"label": "Trendshift", "keys": "trendshift", "id": "trendshift", "periods": {"daily": "trendshift", "weekly": "trendshift_weekly", "monthly": "trendshift_monthly"}},
     {"label": "RSS Feeds", "keys": "rss_feeds", "id": "rss_feeds"},
-    # T-133: the posts of the Xteink readers' subreddits with the releases of Duet, VCodex and BookFusion Ink.
-    {"label": "XTeink", "keys": ["reddit_xteink", "xteink_firmware"], "id": "xteink"},
+    # T-133: the releases of Duet, VCodex and BookFusion Ink.
+    {"label": "XTeink", "keys": "xteink_firmware", "id": "xteink"},
     # T-152: "lists" maps each button of the "Impresión 3D" subtab to its sources, one listing of each site
     # (Printables, MakerWorld); "keys" is the pair on screen when the subtab opens.
     {"label": "Impresión 3D", "keys": _STL_LISTS["Populares"], "id": "stl", "lists": _STL_LISTS},

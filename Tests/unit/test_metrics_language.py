@@ -312,7 +312,7 @@ class TestTable:
         assert rows["news_get_hn"]["avg_duration"] == "4,30 s"
         assert rows["courses_etl"]["avg_duration"] == "12,30 s"
         assert rows["courses_etl"]["success_rate"] == "0,0%"
-        assert rows["news_get_hn"]["status"] == "Correcta" and rows["courses_etl"]["status"] == "Fallida" and rows["legacy_etl"]["status"] == "Sin datos"
+        assert rows["news_get_hn"]["status"] == "Correcta" and rows["courses_etl"]["status"] == "Fallida" and rows["legacy_etl"]["status"] == "No agregada"  # a history of runs and no row in the aggregate (T-385)
         assert rows["news_get_hn"]["last_run_time"] == _fmt(1)
         assert rows["news_get_hn"]["runs_7d"] == 2 and rows["legacy_etl"]["runs_7d"] == 1
 

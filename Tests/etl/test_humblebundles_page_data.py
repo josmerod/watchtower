@@ -207,9 +207,8 @@ TIMEOUT = PlaywrightError("Page.goto: Timeout 60000ms exceeded.")
 LAUNCH_ERROR = PlaywrightError("Executable doesn't exist at /nowhere/chrome.exe")
 SAVED = "data/games/humblebundles.json"
 
-# What a good run left: a failed run must leave both files as they are, and add nothing next to them.
+# What a good run left: a failed run must leave the file as it is, and add nothing next to it.
 PREVIOUS_JSON = b'[{"title": "yesterday", "link": "https://www.humblebundle.com/games/yesterday", "end_date": "2026-12-10T05:00:00+00:00", "price": "Pay what you want", "games": ["A"], "type": "games"}]'
-PREVIOUS_CSV = b"title,link,end_date,price,games,type\nyesterday,https://www.humblebundle.com/games/yesterday,2026-12-10T05:00:00+00:00,Pay what you want,A,games\n"
 
 
 class _FakeSite(_FakePage):
@@ -298,9 +297,8 @@ def _saved(root: Path) -> dict[str, bytes]:
 
 
 def _previous_run(root: Path) -> dict[str, bytes]:
-    """The two files a good run left under data/games; the same dictionary is what a failed run must leave."""
+    """The file a good run left under data/games; the same dictionary is what a failed run must leave."""
     (root / SAVED).write_bytes(PREVIOUS_JSON)
-    (root / "data/games/humblebundles.csv").write_bytes(PREVIOUS_CSV)
     return _saved(root)
 
 
@@ -317,7 +315,7 @@ def test_a_run_that_reads_bundles_saves_them_as_before(monkeypatch: pytest.Monke
         ("Learn Rust", f"{HUMBLE}/books/learn-rust", ["The Rust Programming Language"], "books"),
     ]
     assert site.visited == [HOME, *LISTINGS]  # the cookie visit, then every listing
-    assert set(_saved(root)) == {"humblebundles.json", "humblebundles.csv"}
+    assert set(_saved(root)) == {"humblebundles.json"}
 
 
 @pytest.mark.parametrize(
@@ -452,7 +450,7 @@ def test_a_run_that_reads_every_listing_leaves_no_debug_file_behind(monkeypatch:
     assert site.visited == [HOME, *LISTINGS]
     assert site.screenshots == []  # nothing was wrong: nothing was photographed
     assert not (fresh_root / DEBUG).exists()  # no file, and no folder: the run never asked for one
-    assert set(_saved(fresh_root)) == {"humblebundles.json", "humblebundles.csv"}
+    assert set(_saved(fresh_root)) == {"humblebundles.json"}
 
 
 def test_only_the_listing_that_could_not_be_read_is_kept_for_a_look(monkeypatch: pytest.MonkeyPatch, fresh_root: Path) -> None:

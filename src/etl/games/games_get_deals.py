@@ -2,7 +2,7 @@
 
 This module retrieves information about current game discounts, bundles,
 and giveaways from various RSS feeds provided by IsThereAnyDeal.com.
-The fetched data is processed and saved into JSON and CSV files.
+The fetched data is processed and saved into JSON files.
 """
 
 # Use Case: 01-Get-game-deals
@@ -60,7 +60,7 @@ def _fault(error: Exception) -> str:
 
 
 def _save(frame: pd.DataFrame, name: str) -> bool:
-    """Write *frame* to data/games/<name>.json and .csv; False when a write failed.
+    """Write *frame* to data/games/<name>.json; False when a write failed.
 
     The JSON is replaced in one step, so a failed write leaves the previous file whole for the dashboard.
     """
@@ -69,24 +69,22 @@ def _save(frame: pd.DataFrame, name: str) -> bool:
         ensure_directories(["data/games"])
         json_path = os.path.join(output_dir, f"{name}.json")
         partial_path = f"{json_path}.partial"
-        csv_path = os.path.join(output_dir, f"{name}.csv")
         frame.to_json(partial_path, orient="records", date_format="iso")
         os.replace(partial_path, json_path)
-        frame.to_csv(csv_path, index=False, sep="|", date_format="%Y-%m-%dT%H:%M:%SZ")
     except OSError as e:
         # The class of the error, and its message only when it quotes no address (T-410). No traceback with the line: it prints
         # that message (T-483)
         logger.error(f"Error saving {name} data: {error_text(e)}")
         return False
-    except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
+    except Exception as e:  # broad by design: pandas DataFrame serialization of scraped data
         logger.error(f"An unexpected error occurred while saving {name}: {error_text(e)}")
         return False
-    logger.info(f"{name.capitalize()} saved to {json_path} and {csv_path}")
+    logger.info(f"{name.capitalize()} saved to {json_path}")
     return True
 
 
 def get_deals() -> bool:
-    """Fetches game deals from IsThereAnyDeal RSS feed and saves them to CSV and JSON.
+    """Fetches game deals from IsThereAnyDeal RSS feed and saves them to JSON.
 
     Extracts title, link, publication date, price, discount, and store name for each deal.
     The deals are sorted by discount percentage.
@@ -172,7 +170,7 @@ def get_deals() -> bool:
 
 
 def get_bundles() -> bool:
-    """Fetches game bundles from IsThereAnyDeal RSS feed and saves them to CSV.
+    """Fetches game bundles from IsThereAnyDeal RSS feed and saves them to JSON.
 
     Values to extract:
     - title : name of the bundle (of the publisher), not the name of the games
@@ -254,7 +252,7 @@ def get_bundles() -> bool:
 
 
 def get_giveaways() -> bool:
-    """Fetches game giveaways from IsThereAnyDeal RSS feed and saves them to CSV.
+    """Fetches game giveaways from IsThereAnyDeal RSS feed and saves them to JSON.
 
     Values to extract:
     - title

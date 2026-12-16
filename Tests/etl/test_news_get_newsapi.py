@@ -243,34 +243,38 @@ def _http_error(status: int, body: str) -> requests.HTTPError:
     return requests.HTTPError(f"{status} Server Error for url: {MARK}", response=SimpleNamespace(status_code=status, text=body))
 
 
-def test_the_lines_of_a_refused_key_name_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
-    """The key is refused: the run of the query stops there, as before, and says why. The line interpolated the error of the request."""
+def test_the_lines_of_a_refused_key_name_the_status_and_never_the_body(caplog: pytest.LogCaptureFixture) -> None:
+    """The key is refused: the run fails there, and says why. The line interpolated the error of the request; until T-407 it copied
+    the body of the answer, which can name the key it refused, and the run went on as an empty one."""
     caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
-    assert etl.get_newsapi_articles(_Session(_http_error(401, '{"status": "error"}')), "a key") == []
+    with pytest.raises(requests.HTTPError):
+        etl.get_newsapi_articles(_Session(_http_error(401, '{"status": "error", "key": "NOT-A-REAL-KEY"}')), "a key")
 
-    assert _lines(caplog, logging.ERROR) == [("HTTP error occurred: HTTPError - Response: {\"status\": \"error\"}", False), ("NewsAPI key is invalid or unauthorized. Please check your API key.", False)]
-    assert MARK not in caplog.text
+    assert _lines(caplog, logging.ERROR) == [("HTTP error occurred: HTTPError - status 401", False), ("NewsAPI key is invalid or unauthorized. Please check your API key.", False)]
+    assert MARK not in caplog.text and "NOT-A-REAL-KEY" not in caplog.text
 
 
 def test_the_line_of_a_request_that_fails_names_the_type_of_the_error_and_never_its_message(caplog: pytest.LogCaptureFixture) -> None:
-    """The run of the query stops there, as before. The line interpolated the error of the request."""
+    """The run fails there (T-407): taken as the end of the paging, it looked like an empty answer. The line interpolated the error of the request."""
     caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
-    assert etl.get_newsapi_articles(_Session(requests.ConnectionError(MARK)), "a key") == []
+    with pytest.raises(requests.ConnectionError):
+        etl.get_newsapi_articles(_Session(requests.ConnectionError(MARK)), "a key")
 
     assert _lines(caplog, logging.ERROR) == [("Request failed: ConnectionError", False)]
     assert MARK not in caplog.text
 
 
-def test_the_line_of_an_answer_that_is_not_json_names_the_type_of_the_error_and_keeps_the_answer(caplog: pytest.LogCaptureFixture) -> None:
-    """The text of the answer stays on the line: it is what the service answered, not the message of the error. The error was interpolated."""
+def test_the_line_of_an_answer_that_is_not_json_names_the_type_of_the_error_and_keeps_the_answer_to_itself(caplog: pytest.LogCaptureFixture) -> None:
+    """The run fails there (T-407). The text of the answer stayed on the line until then: it is what the service answered, and a refusal can name the key."""
     caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
-    assert etl.get_newsapi_articles(_Session(_Response(json.JSONDecodeError(MARK, "doc", 0))), "a key") == []
+    with pytest.raises(json.JSONDecodeError):
+        etl.get_newsapi_articles(_Session(_Response(json.JSONDecodeError(MARK, "doc", 0))), "a key")
 
-    assert _lines(caplog, logging.ERROR) == [("Failed to decode JSON response: JSONDecodeError - Response text: not json", False)]
-    assert MARK not in caplog.text
+    assert _lines(caplog, logging.ERROR) == [("Failed to decode JSON response: JSONDecodeError", False)]
+    assert MARK not in caplog.text and _Response.text not in caplog.text
 
 
 def test_the_line_of_a_date_that_cannot_be_read_names_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -298,24 +302,49 @@ def test_the_line_of_an_article_that_cannot_be_transformed_names_the_type_of_the
     assert MARK not in caplog.text
 
 
-def test_the_lines_of_a_save_that_fails_name_the_type_of_the_error_and_never_its_message(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
-    """A save that fails is logged and never raised, as before: the run goes on. The lines interpolated the error, and the second one printed a traceback too."""
+def test_the_lines_of_a_save_that_fails_name_the_type_of_the_error_and_fail_the_run(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
+    """A save that fails fails the run (T-407): logged and swallowed, the cycle printed SUCCESS and the source went stale unseen. The lines interpolated the error, and the second one printed a traceback too."""
     caplog.set_level(logging.ERROR, logger=etl.logger.name)
 
     def lost(*args: Any, **kwargs: Any) -> None:
         raise OSError(f"[Errno 28] No space left on device: {MARK}")
 
     monkeypatch.setattr(etl, "write_json_whole", lost)
-    assert set(etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))) == {"json_file", "csv_file", "latest_json", "latest_csv"}  # logged, never raised
+    with pytest.raises(OSError):
+        etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))
 
     def refused(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError(MARK)
 
     monkeypatch.setattr(etl, "write_json_whole", refused)
-    etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))
+    with pytest.raises(RuntimeError):
+        etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))
 
     assert _lines(caplog, logging.ERROR) == [("IOError saving data: OSError", False), ("Unexpected error saving data: RuntimeError", False)]
     assert MARK not in caplog.text
+
+
+def test_a_run_whose_save_fails_ends_with_an_error_and_keeps_the_previous_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """T-407: the entry point lets the error out, so the cycle counts the run as failed; until then it ended with 0 over the file of the run before."""
+    previous = tmp_path / "raw" / "newsapi" / "newsapi_latest.json"
+    previous.parent.mkdir(parents=True)
+    previous.write_text('[{"title": "yesterday"}]', encoding="utf-8")
+    monkeypatch.setattr(etl, "get_settings", lambda: SimpleNamespace(api=SimpleNamespace(news_api_key="NOT-A-REAL-KEY")))
+    monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(etl, "create_session", lambda: _Session(_Response({"articles": [SAMPLE_NEWSAPI_RESPONSE["articles"][0]], "totalResults": 1})))
+    real_write = etl.write_json_whole
+
+    def full_disk(path: Any, data: Any, *args: Any, **kwargs: Any) -> None:
+        if not str(path).endswith("newsapi_latest.json"):
+            raise OSError(28, "No space left on device")
+        real_write(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(etl, "write_json_whole", full_disk)
+
+    with pytest.raises(OSError):
+        etl.main()
+
+    assert json.loads(previous.read_text(encoding="utf-8")) == [{"title": "yesterday"}]  # the dated copy failed first: the latest one was never touched
 
 
 STAMPED = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)

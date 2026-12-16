@@ -205,15 +205,16 @@ def test_the_bundles_of_ggdeals_are_watched_once_their_file_is_on_disk(tmp_path)
 
 
 def test_the_keyed_newsapi_and_replicate_outputs_are_watched_once_their_files_are_on_disk(tmp_path):
-    """T-407: the two NewsAPI ETLs and Replicate's trending write only with the key the user opted into, so "requires" leaves each
+    """T-407: NewsAPI's ETL and Replicate's trending write only with the key the user opted into, so "requires" leaves each
     out of the assessment while its file is absent — as the keyed game trackers above. A news feed: a day without a write is
     stale, a week dead; the NewsAPI items are dated by their own "published_at", and Replicate's file by its age alone, since
-    "fetched_at" is the clock of the run."""
+    "fetched_at" is the clock of the run. The ETL of the base class (newsapi_expanded) left the cycle on 2026-12-16, and
+    has no row here."""
     paths = {
         "newsapi": "raw/newsapi/newsapi_latest.json",
-        "newsapi_expanded": "newsapi_expanded/output/newsapi_latest.json",
         "replicate_trending": "ai_platforms/replicate_trending_latest.json",
     }
+    assert "newsapi_expanded/output/newsapi_latest.json" not in {entry["path"] for entry in SOURCE_FILES}
     entries = {entry["path"]: entry for entry in SOURCE_FILES}
     for key, path in paths.items():
         entry = entries[path]
@@ -1316,7 +1317,7 @@ def test_every_file_the_tech_radar_tab_reads_is_watched():
     watched = {entry["path"] for entry in SOURCE_FILES}
     unread = sorted(f"{source['key']} ({rel})" for source in RADAR_SOURCES for rel in _files_of(source) if rel not in watched)
     assert unread == []
-    assert sum(len(_files_of(source)) for source in RADAR_SOURCES) == 24  # 22 columns with one file, one that merges two
+    assert sum(len(_files_of(source)) for source in RADAR_SOURCES) == 23  # 23 columns with one file each: Replicate's trending came (T-407) and the community pulse of Reddit, which read two, left (T-260)
 
 
 # The sixteen outputs, each with the script of the cycle that writes it.
@@ -1716,51 +1717,45 @@ def test_self_hosted_is_registered_by_the_feed_keys_its_etl_writes(tmp_path, mon
 
 def test_two_feeds_one_fresh_and_one_four_months_old_are_judged_by_the_worst_one(tmp_path, monkeypatch):
     """The day of the row: the file an hour old, one feed answering, the other four months without news. Until 2026-12-07 the entry had no
-    "content_date" and the file was fresh as often as it was written; since T-490 linuxserver.io carries thresholds of its own."""
+    "content_date" and the file was fresh as often as it was written. Since T-490 linuxserver.io is exempt from the age: four months
+    without a release age nothing there, and the feed beside it decides."""
     from src.etl.news import news_get_selfhosted as etl
 
     entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
     first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
+    _self_hosted_file(monkeypatch, tmp_path, {first: [4 * 30 * 24], second: [2]})
+    record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("critical", 2880.0, 2880.0)  # selfh.st four months without news, next to a feed on time
+
     _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [4 * 30 * 24]})
-
     record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("critical", 2880.0, 2880.0)  # LS.io at its own four-month line (T-490), crossed
-
-    _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [9 * 24]})
-    record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 216.0, 1.0)  # nine days without a release is on time for a feed that publishes 4-5 times a year (T-490)
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 2.0, 1.0)  # LS.io four months without a release: exempt, it ages nothing
 
     _self_hosted_file(monkeypatch, tmp_path, {first: [2, 5], second: [3]})
     record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 3.0, 1.0)  # both on time: the file is an hour old
+    assert (record["status"], record.get("content_age_hours"), record["age_hours"]) == ("fresh", 2.0, 1.0)  # both on time: the file is an hour old and LS.io ages nothing
 
 
-def test_the_slow_feed_judges_itself_by_its_own_thresholds_and_not_its_sibling(tmp_path, monkeypatch):
-    """T-490: linuxserver.io publishes 4-5 times a year and dragged its source to critical all year. It judges itself by a month stale and
-    four months critical; selfh.st, the feed beside it in the same file, keeps the source's week and month; and every source that names
-    no feed of FEED_CONTENT_HOURS keeps the thresholds of its own entry."""
+def test_the_slow_feed_is_exempt_from_the_age_and_its_sibling_decides(tmp_path, monkeypatch):
+    """T-490: linuxserver.io publishes 4-5 times a year and dragged its source to critical all year. It is exempt from the age: only selfh.st,
+    the feed beside it in the same file, is levelled, by the source's week and month; and a source that exempts no feed keeps them."""
     from src.etl.news import news_get_selfhosted as etl
-    from src.watchers.data_freshness_watcher import FEED_CONTENT_HOURS
 
     entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
     first, second = (feed["platform"] for feed in etl.RSS_FEEDS)
     assert first == "selfh.st" and second == "linuxserver.io"
-    assert FEED_CONTENT_HOURS["linuxserver.io"] == (720, 2880)  # a month stale, four months critical
-    assert "selfh.st" not in FEED_CONTENT_HOURS
+    assert entry["content_age_exempt"] == ["linuxserver.io"]  # one feed of the file, never the whole source
+    assert set(entry["content_age_exempt"]) < {feed["platform"] for feed in etl.RSS_FEEDS}
 
-    _self_hosted_file(monkeypatch, tmp_path, {first: [200], second: [20 * 24]})  # selfh.st beyond its week, LS.io within its month
+    _self_hosted_file(monkeypatch, tmp_path, {first: [200], second: [20 * 24]})  # selfh.st beyond its week, LS.io twenty days
     record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours")) == ("stale", 200.0)  # the sibling alone decides: twenty days are fresh for LS.io
-
-    _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [40 * 24]})
-    record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours")) == ("stale", 960.0)  # a month and a third without a release: LS.io stale, on its own line
+    assert (record["status"], record.get("content_age_hours")) == ("stale", 200.0)  # the sibling alone decides
 
     _self_hosted_file(monkeypatch, tmp_path, {first: [2], second: [121 * 24]})
     record = _seen(entry, tmp_path)
-    assert (record["status"], record.get("content_age_hours")) == ("critical", 2904.0)  # past the four months: critical
+    assert (record["status"], record.get("content_age_hours")) == ("fresh", 2.0)  # four months without a release: neither stale nor critical any more
 
-    # The defaults still hold for a source whose feeds the map does not name: a Cloud Updates feed silent for a month is critical, as before.
+    # The defaults still hold for a source that exempts no feed: a Cloud Updates feed silent for a month is critical, as before.
     from src.etl.news import news_get_cloud_updates as cloud
 
     feeds = list(cloud.FEEDS)
@@ -1770,8 +1765,35 @@ def test_the_slow_feed_judges_itself_by_its_own_thresholds_and_not_its_sibling(t
     assert (record["status"], record.get("content_age_hours")) == ("critical", 2880.0)
 
 
+def test_an_exempt_feed_that_stopped_answering_is_named_by_the_clock_of_its_entries(tmp_path, monkeypatch, caplog):
+    """The ETL keeps the entries of a feed that gives nothing, with the ``fetched_at`` of the run that fetched them (T-413). An exempt feed is never
+    judged by its age, so this is what says it stopped answering: its entries were last fetched long before the run that wrote the file. A feed
+    fetched in that run says nothing."""
+    entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
+
+    def file_with_lsio_fetched(hours_ago: int) -> None:
+        latest = tmp_path / "data" / "selfhosted" / "selfhosted_latest.json"
+        latest.parent.mkdir(parents=True, exist_ok=True)
+        latest.write_text(json.dumps([{"platform": "selfh.st", "published": _ago(2), "fetched_at": _ago(0)}, {"platform": "linuxserver.io", "published": _ago(20 * 24), "fetched_at": _ago(hours_ago)}]), encoding="utf-8")
+        _aged(latest)
+
+    file_with_lsio_fetched(200)  # beyond the week of the source's warn threshold
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
+        record = _seen(entry, tmp_path)
+    assert (record["status"], record.get("content_age_hours")) == ("fresh", 2.0)  # said, and still not aged
+    assert _said(caplog) == [f"Freshness of {entry['label']}: linuxserver.io, exempt from the age, was last fetched 200 h before the run that wrote selfhosted_latest.json: it gave nothing in the runs since"]
+
+    caplog.clear()
+    file_with_lsio_fetched(2)  # fetched in the run before this one: a feed that publishes little, not one that stopped answering
+    with caplog.at_level("WARNING", logger=_watcher_logger()):
+        _seen(entry, tmp_path)
+    assert _said(caplog) == []
+
+
 def test_what_a_feed_that_gives_nothing_kept_from_the_previous_file_dates_it(tmp_path, monkeypatch):
-    """Since T-413 the entries a feed had in the previous file are kept, with their dates, when it could not be read. Those entries are what dates the feed here: the feed is in the file, and its age is theirs."""
+    """Since T-413 the entries a feed had in the previous file are kept, with their dates, when it could not be read. Those entries are what the
+    watcher finds: the feed is in the file, so it is not missing and no line names it. The kept feed is the exempt one (T-490): its two days
+    age nothing, and the feed that answered decides."""
     from src.etl.news import news_get_selfhosted as etl
 
     entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
@@ -1782,7 +1804,7 @@ def test_what_a_feed_that_gives_nothing_kept_from_the_previous_file_dates_it(tmp
 
     with patch("src.watchers.data_freshness_watcher.logger") as watcher:
         record = _seen(entry, tmp_path)
-    assert (record["status"], record["content_age_hours"]) == ("fresh", 48.0)  # the feed that could not be read is two days old, as it was: not fresh by the other, and not missing
+    assert (record["status"], record["content_age_hours"]) == ("fresh", 3.0)  # not fresh by the kept feed, and not missing: the feed that answered decides
     assert [call.args[0] for call in watcher.warning.call_args_list] == []
 
 
@@ -1802,7 +1824,7 @@ def test_a_feed_missing_from_the_file_is_not_a_date_and_the_line_says_so(tmp_pat
 
 
 def test_a_feed_whose_entries_carry_no_readable_date_is_said_and_dates_nothing(tmp_path, monkeypatch, caplog):
-    """A feed can answer with entries that carry no date: it is in the file and dates nothing. The feeds that are dated decide, and the line says which one is not."""
+    """A feed can answer with entries that carry no date: it is in the file and dates nothing. The line says which one is not; the other feed is the exempt one (T-490), so the file's own date decides."""
     from src.etl.news import news_get_selfhosted as etl
 
     entry = {entry["key"]: entry for entry in SOURCE_FILES}["selfhosted"]
@@ -1812,7 +1834,7 @@ def test_a_feed_whose_entries_carry_no_readable_date_is_said_and_dates_nothing(t
 
     with caplog.at_level("WARNING", logger=_watcher_logger()):
         record = _seen(entry, tmp_path)
-    assert (record["status"], record["content_age_hours"]) == ("fresh", 2.0)  # the dated feed; "fetched_at" is never taken for a date
+    assert (record["status"], record["age_hours"]) == ("fresh", 1.0) and "content_age_hours" not in record  # the only dated feed is the exempt one: the file's own date decides; "fetched_at" is never taken for a date
     assert _said(caplog) == [f"Freshness of {entry['label']}: 1 of its 2 feeds dates nothing in selfhosted_latest.json: {first} (no readable 'published')"]
 
 
