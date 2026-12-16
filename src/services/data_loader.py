@@ -179,7 +179,8 @@ KNOWLEDGE_SOURCES_CONFIG = {
     # Reddit left on 2026-12-16 (T-260, the user's answer): its feeds have answered nothing since 2026-11-17 and there is
     # no app to read its JSON API with. Its four entries (Reddit Open Source, Reddit Tech, HypeURLs and Reddit XTeink) and
     # the community pulse of the Tech Radar are hidden from the panel and the API; the ETL stays in the cycle, its files
-    # stay on disk and its rows in the freshness watcher. The commit that hid them says how to bring them back.
+    # stay on disk and its rows in the freshness watcher. The commit that hid them says how to bring them back; the radar
+    # also dropped the line it drew out of the score and the comments of a post (no other column reaches it).
     "gooddevs": {
         "path": get_data_path("gooddevs", "gooddevs_latest.json"),
         "name": "Good Devs",

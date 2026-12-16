@@ -14,7 +14,7 @@ from src.services.data_loader import KNOWLEDGE_SOURCES_CONFIG
 from src.watchers.data_freshness_watcher import SOURCE_FILES
 from src.web.dashboard.components import knowledge_garden_tab, tech_radar_tab
 
-REDDIT_FILES = ("reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json", "reddit_unified/reddit_tech_latest.json", "reddit_unified/reddit_opensource_latest.json", "reddit_unified/reddit_news_latest.json", "reddit_unified/reddit_xteink_latest.json")
+REDDIT_FILES = ("reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json", "reddit_unified/reddit_tech_latest.json", "reddit_unified/reddit_opensource_latest.json", "reddit_unified/reddit_news_latest.json", "reddit_unified/reddit_xteink_latest.json", "reddit_unified/reddit_unified_latest.json")
 
 
 def _keys(definition) -> list[str]:
