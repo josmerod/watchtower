@@ -85,22 +85,22 @@ def get_newsapi_articles(
             time.sleep(1)  # Respect API rate limits if any (NewsAPI developer plan has no strict per-second limit but good practice)
 
         except requests.exceptions.HTTPError as e:
-            # The type of the error alone: its message may quote an address (T-397). The body of the answer stays on the line
-            logger.error(f"HTTP error occurred: {type(e).__name__} - Response: {e.response.text}")
-            if e.response.status_code == 401:  # Unauthorized
+            # The status alone (T-397, T-407): the message of the error quotes the address asked, and the body of a refusal can
+            # quote the key it refused. The run fails here: taken as the end of the paging, it looked like an empty answer.
+            status = e.response.status_code if e.response is not None else "?"
+            logger.error(f"HTTP error occurred: {type(e).__name__} - status {status}")
+            if status == 401:
                 logger.error("NewsAPI key is invalid or unauthorized. Please check your API key.")
-                return []  # Stop trying if API key is bad
-            elif e.response.status_code == 429:  # Rate limited
-                logger.warning("Rate limited by NewsAPI. Consider increasing delay between requests or reducing page_size/max_articles.")
-            break
+            raise
         except requests.exceptions.RequestException as e:
-            # The type of the error alone: its message may quote an address (T-397).
+            # The type of the error alone: its message may quote an address (T-397). The run fails here (T-407).
             logger.error(f"Request failed: {type(e).__name__}")
-            break
+            raise
         except json.JSONDecodeError as e:
-            # The type of the error alone: its message may quote an address (T-397). The text of the answer stays on the line
-            logger.error(f"Failed to decode JSON response: {type(e).__name__} - Response text: {response.text}")
-            break
+            # The type of the error alone: its message may quote an address (T-397), and the text of the answer can quote the key.
+            # The run fails here (T-407).
+            logger.error(f"Failed to decode JSON response: {type(e).__name__}")
+            raise
 
     logger.info(f"Finished fetching. Total articles retrieved: {len(all_articles)}")
     return all_articles[:max_articles_to_fetch]
@@ -221,6 +221,7 @@ def save_data(data: list[dict[str, Any]], output_dir: str, source_name: str = "n
 
     logger.info(f"Saving data to {output_dir} with source name {source_name}")
 
+    # A write that fails fails the run (T-407): logged and swallowed, the cycle printed SUCCESS over the previous file
     try:
         # Save main JSON file, and the latest one: each whole (T-391), indented by two as every other file of the news feeds
         write_json_whole(json_file_path, data)
@@ -232,15 +233,12 @@ def save_data(data: list[dict[str, Any]], output_dir: str, source_name: str = "n
     except OSError as e:
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"IOError saving data: {type(e).__name__}")
-    except Exception as e:  # broad by design: save fallback after OSError (json serialization)
+        raise
+    except Exception as e:  # broad by design: the data cannot be encoded
         logger.error(f"Unexpected error saving data: {type(e).__name__}")
-        # Consider re-raising critical errors if needed, or handle more gracefully
-        # For now, we log and continue, but for critical save operations, re-raising might be better.
+        raise
 
-    return {
-        "json_file": (json_file_path if "json_file_path" in locals() else None),  # Ensure paths are defined
-        "latest_json": latest_json_path if "latest_json_path" in locals() else None,
-    }
+    return {"json_file": json_file_path, "latest_json": latest_json_path}
 
 
 def main():

@@ -91,7 +91,7 @@ WRITTEN_WHOLE = [
     "courses/udemy_spreadsheet_etl.py",
     "deals/lifetimo_etl.py",
     "expanded/github_analytics_etl.py",
-    "expanded/newsapi_etl.py",  # in the cycle since T-407; its load() writes its three files through the helper
+    "expanded/newsapi_etl.py",  # out of the cycle since 2026-12-16 (T-407); its load() writes its three files through the helper
     "expanded/kaggle_etl.py",
     "expanded/openalex_etl.py",
     "expanded/package_registry_etl.py",

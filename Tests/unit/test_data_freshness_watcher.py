@@ -205,15 +205,16 @@ def test_the_bundles_of_ggdeals_are_watched_once_their_file_is_on_disk(tmp_path)
 
 
 def test_the_keyed_newsapi_and_replicate_outputs_are_watched_once_their_files_are_on_disk(tmp_path):
-    """T-407: the two NewsAPI ETLs and Replicate's trending write only with the key the user opted into, so "requires" leaves each
+    """T-407: NewsAPI's ETL and Replicate's trending write only with the key the user opted into, so "requires" leaves each
     out of the assessment while its file is absent — as the keyed game trackers above. A news feed: a day without a write is
     stale, a week dead; the NewsAPI items are dated by their own "published_at", and Replicate's file by its age alone, since
-    "fetched_at" is the clock of the run."""
+    "fetched_at" is the clock of the run. The ETL of the base class (newsapi_expanded) left the cycle on 2026-12-16, and
+    has no row here."""
     paths = {
         "newsapi": "raw/newsapi/newsapi_latest.json",
-        "newsapi_expanded": "newsapi_expanded/output/newsapi_latest.json",
         "replicate_trending": "ai_platforms/replicate_trending_latest.json",
     }
+    assert "newsapi_expanded/output/newsapi_latest.json" not in {entry["path"] for entry in SOURCE_FILES}
     entries = {entry["path"]: entry for entry in SOURCE_FILES}
     for key, path in paths.items():
         entry = entries[path]

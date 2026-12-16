@@ -144,11 +144,10 @@ ETL_SCRIPTS = [
     "src/etl/fourchan/fourchan_generals_etl.py",
     # Expanded Phase 1. hashnode_etl.py was retired (T-508): its GraphQL API has answered
     # nothing without a token since 2026-05-13 (without one the endpoint serves HTML, not
-    # GraphQL: read on 2026-12-10), and nothing reads it. newsapi_etl.py joined the cycle
-    # (T-407): without WATCHTOWER_API__NEWS_API_KEY it skips with one line, and with it
-    # the run writes data/newsapi_expanded/output/ for the freshness watcher.
+    # GraphQL: read on 2026-12-10), and nothing reads it. newsapi_etl.py stays out of the
+    # cycle (T-407): with a key it asks NewsAPI for what news_get_newsapi.py already reads,
+    # and spends the quota twice. The module stays on disk, out of the cycle.
     "src/etl/expanded/github_analytics_etl.py",
-    "src/etl/expanded/newsapi_etl.py",  # keyed (WATCHTOWER_API__NEWS_API_KEY): skips with one line without it (T-407)
     "src/etl/expanded/package_registry_etl.py",
     # Expanded Phase 2
     "src/etl/expanded/stackexchange_etl.py",
