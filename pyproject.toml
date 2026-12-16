@@ -135,7 +135,7 @@ dev = [
 # excluded "src" and "*.py", which silently disabled linting of all source.
 [tool.ruff]
 line-length = 210
-# The floor of requires-python: 3.11 in CI and production. With a lower target the two tools do not say what 3.11 makes obsolete (T-304).
+# The floor of requires-python: 3.11, which the second job of CI runs (the image runs 3.13, T-515). With a lower target the two tools do not say what 3.11 makes obsolete (T-304).
 target-version = "py311"
 exclude = [
     ".bzr",

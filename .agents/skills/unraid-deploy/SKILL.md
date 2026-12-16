@@ -134,7 +134,7 @@ hours after each cycle ends, and restarts `api` after each cycle.
   start under it: the script refuses the last 15. No window for an hour:
   wait, or fix first. Do not restart to make one.
 - **A moved base image makes the build long** (T-349, accepted). `deploy.py`
-  builds with `--pull`, and the layers after `FROM python:3.11-slim` are
+  builds with `--pull`, and the layers after `FROM python:3.13-slim` are
   good only while that image keeps its digest: when it moves, every step
   runs again on the server — `apt-get` (36.5 MB of archives, 130 s: one
   second to download, the rest to unpack), `uv sync` (15 s),
@@ -152,7 +152,7 @@ hours after each cycle ends, and restarts `api` after each cycle.
   server holds with the registry's for linux/amd64 (read-only; equal means
   the layers are still good and the build takes about a minute):
   ```bash
-  ssh <user>@<host> "docker image inspect python:3.11-slim --format '{{.Created}}'; docker buildx imagetools inspect python:3.11-slim --format '{{json (index .Image \"linux/amd64\")}}' | grep -o '\"created\": *\"[^\"]*\"' | head -1"
+  ssh <user>@<host> "docker image inspect python:3.13-slim --format '{{.Created}}'; docker buildx imagetools inspect python:3.13-slim --format '{{json (index .Image \"linux/amd64\")}}' | grep -o '\"created\": *\"[^\"]*\"' | head -1"
   ```
   ```
   2026-11-24T05:02:39.654666617Z

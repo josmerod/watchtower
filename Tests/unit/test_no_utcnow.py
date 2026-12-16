@@ -1,7 +1,7 @@
 """No ``utcnow()`` remains under ``src/`` nor in the root scripts (T-243).
 
-``datetime.utcnow()`` is obsolete since Python 3.12. In 3.11, production, nothing warns; in 3.13, this machine,
-every call raises a ``DeprecationWarning`` that the suite's filter hides, so nothing said it for months. The calls are
+``datetime.utcnow()`` is obsolete since Python 3.12. In 3.11, the floor, nothing warns; in 3.13, the container and this
+machine, every call raises a ``DeprecationWarning`` that the suite's filter hides, so nothing said it for months. The calls are
 gone, replaced by ``utc_now()`` from ``src.utils.datetime_utils``, and this reads the code so that none comes back.
 
 Comments and strings may still name it: they are not code, and the helper's docstring says why the call went.

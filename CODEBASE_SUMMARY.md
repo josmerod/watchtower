@@ -4,7 +4,7 @@ Snapshot of the repository on 2026-11-26; the counts of the ETL family, the cycl
 
 ## What the platform is
 
-Watchtower collects data from public web sources, normalizes it into JSON files under `data/`, and serves those files through a dashboard and a read-only HTTP API. Python 3.11.5 or later is required, the containers run Python 3.11, and dependencies are managed with `uv`.
+Watchtower collects data from public web sources, normalizes it into JSON files under `data/`, and serves those files through a dashboard and a read-only HTTP API. Python 3.11.5 or later is required, the container runs Python 3.13, and dependencies are managed with `uv`.
 
 | Layer | Package | Role |
 | :-- | :-- | :-- |
@@ -67,7 +67,7 @@ The orchestrator runs the 126 entries of `ETL_SCRIPTS` (125 ETLs, 1 watcher), ea
 - **Production (Unraid)**: `deployment/deploy.py` archives the paths in its `INCLUDE_PATHS` (`src`, `deployment`, `config` and the project files; `Tests/` does not travel: the image installs no pytest), uploads the archive over SSH, builds `deployment/Dockerfile` on the server (`--pull`, without the `dev` group) and replaces the container. If the new container does not pass its health check, the previous image is restored. `deployment/rehearse.py` builds the same archive under the tag `watchtower:candidate` and boots disposable containers (the API over production data read-only, then an empty one that imports every module and runs three real ETLs) without touching the running one; run it before a deploy that changes the image. `.env` and `secrets/` are not part of the archive. The API keys reach the container only through the allowlist `CONTAINER_ENV_KEYS` in `deploy.py`: the ones set in `.env` are written to an owner-only file on the server and passed with `docker run --env-file`; nothing else from `.env` travels.
 - **Inside the container**: `deployment/supervisord.conf` runs three programs: `dashboard`, `api` and `etl_scheduler`. The scheduler runs the whole ETL cycle when it starts and then every `WATCHTOWER_ETL_INTERVAL` seconds (2 hours by default), and restarts the API after each cycle. The host publishes the dashboard on 7777 and the API on 45714; the `data`, `logs` and `backups` volumes are mounted.
 - **Local Docker**: `docker-compose.yml` builds `deployment/Dockerfile` from the checkout, the one recipe; `.dockerignore` keeps the context to `INCLUDE_PATHS`, so `.env` and `secrets/` never enter the image. Same ports (7777 → 7780, 45714) and volumes (`data`, `logs`, `backups`) as `deploy.py`, but the whole `.env` reaches the container through `env_file`, not only `CONTAINER_ENV_KEYS`. `Tests/unit/test_docker_context.py` ties both files to `deploy.py`.
-- **CI**: on every push to `main` and on pull requests, the `CI` workflow runs `uv sync`, `ruff check`, `ruff format --check`, a bytecode compile of the shipped code and `uv run pytest Tests/`. The `Docker Build` workflow builds the image from the deploy archive and checks `/health`.
+- **CI**: on every push to `main` and on pull requests, the `CI` workflow runs `uv sync`, `ruff check`, `ruff format --check`, a bytecode compile of the shipped code and `uv run pytest Tests/`, under the image's Python (3.13); its second job runs the suite without browsers under the floor (3.11, T-515). The `Docker Build` workflow builds the image from the deploy archive and checks `/health`.
 
 ## Conventions
 

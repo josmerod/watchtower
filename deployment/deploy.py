@@ -311,7 +311,7 @@ def build_command() -> str:
     ``|| true`` would also swallow every failure before it.
 
     ``--pull`` re-resolves every base image on its registry at build time, so a
-    rebuilt ``python:3.11-slim`` or ``uv`` image reaches production with the next
+    rebuilt Python or ``uv`` image reaches production with the next
     deploy instead of staying cached on the server for as long as it exists.
 
     Nothing seeds the data volume: the archive carries no ``data/`` (it is

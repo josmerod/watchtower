@@ -12,6 +12,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # The interpreter of the image (deployment/Dockerfile) and the declared minimum of
+  # pyproject.toml (T-515). Tests/unit/test_python_versions.py keeps them in step with both files.
+  PYTHON_IMAGE: "3.13"
+  PYTHON_FLOOR: "3.11"
+
 jobs:
   ci:
     # Pinned on purpose: ubuntu-latest is 26.04 and the Playwright locked at
@@ -28,7 +34,7 @@ jobs:
           enable-cache: true
 
       - name: Set up Python
-        run: uv python install 3.11
+        run: uv python install "$PYTHON_IMAGE"
 
       - name: Install dependencies
         run: uv sync
@@ -130,3 +136,29 @@ jobs:
         # library. It needs `python -m pytest`: a bare `pytest` entry point does
         # not see uv's ephemeral --with environment and would skip the test.
         run: uv run --with paramiko python -m pytest Tests/unit/test_deploy.py -k paramiko -v
+
+  floor:
+    # The declared minimum of pyproject.toml: the image, the job above and the
+    # developer's machine run PYTHON_IMAGE since T-515, and nothing else would
+    # read the floor. It runs the entries of the suite that need no browser —
+    # the selection of the first half of the pre-push hook (scripts/pre_push_tests.py) —
+    # so a construct the floor rejects (an f-string that reuses its own quote,
+    # PR 136) fails here and not in a checkout on 3.11.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install "$PYTHON_FLOOR"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run the suite under the minimum
+        run: uv run pytest Tests/ --ignore=Tests/e2e --ignore=Tests/web -q

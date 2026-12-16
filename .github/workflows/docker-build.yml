@@ -36,7 +36,7 @@ jobs:
       - name: Build the deploy archive
         # python-dotenv is the only dependency of the deploy script; the project
         # itself does not need to be installed to pack a tarball.
-        run: uv run --no-project --python 3.11 --with python-dotenv python -c "from deployment import deploy; deploy.create_archive('watchtower_src.tar.gz')"
+        run: uv run --no-project --python 3.13 --with python-dotenv python -c "from deployment import deploy; deploy.create_archive('watchtower_src.tar.gz')"
 
       - name: Unpack it as the build context
         run: mkdir context && tar -xzf watchtower_src.tar.gz -C context

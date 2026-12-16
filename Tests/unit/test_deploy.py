@@ -421,7 +421,7 @@ def test_build_pulls_the_base_images():
     """`docker build --pull`: every base image is re-resolved on its registry at build time.
 
     Without it a base image pulled once is reused for as long as it stays on
-    the server, so a rebuilt `python:3.11-slim` or `uv` image — a security fix
+    the server, so a rebuilt Python base image or `uv` image — a security fix
     in the base — never reaches production, whatever the Dockerfile pins.
     """
     builds = [step for step in deploy.build_command().split(" && ") if step.startswith("docker build")]
