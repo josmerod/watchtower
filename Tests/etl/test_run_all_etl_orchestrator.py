@@ -168,9 +168,10 @@ def test_the_keyed_scripts_are_listed_and_their_outputs_are_read() -> None:
     """T-407: NewsAPI's ETL and Replicate's trending run in the cycle now that the user sets their keys.
 
     Each skips itself with one line while its key is unset, and each output has its reader: the News tab shows the file of
-    news_get_newsapi.py, and the freshness watcher watches both — each with "requires", so a keyless installation never
-    alarms. Hashnode's ETL and its models were retired in T-508 (its GraphQL API needed a paid plan since 2026-05-13 and
-    nothing reads its output).
+    news_get_newsapi.py, the Tech Radar a column with the models of Replicate (Tests/unit/test_tech_radar_sources.py
+    ties it to this script), and the freshness watcher watches both — each with "requires", so a keyless installation
+    never alarms. Hashnode's ETL and its models were retired in T-508 (its GraphQL API needed a paid plan since
+    2026-05-13 and nothing reads its output).
     """
     from src.services.data_loader import NEWS_SOURCES_CONFIG
     from src.watchers.data_freshness_watcher import SOURCE_FILES

@@ -565,6 +565,53 @@ def test_t075_ollama_in_unified_feed_and_dropdowns(tmp_path, monkeypatch):
     assert "Local LLM" in categories and len(categories) == len(set(categories))
 
 
+# ---------------------------------------------------------------------------
+# T-407: Replicate's trending models, the keyed ETL of the folder of Ollama
+# ---------------------------------------------------------------------------
+
+
+def test_t407_replicate_trending_source_registered_with_unique_key_and_column():
+    keys = [s["key"] for s in tab.RADAR_SOURCES]
+    assert len(keys) == len(set(keys)), "RADAR_SOURCES keys must stay unique"
+    source = next(s for s in tab.RADAR_SOURCES if s["key"] == "replicate_trending")
+    assert (source["file"], source["category"]) == ("ai_platforms/replicate_trending_latest.json", "AI")
+    assert source.get("file") and not source.get("files")
+    assert not source.get("own_tab"), "Replicate renders as a normal Por-fuente column"
+    layout = str(tab.render_tech_radar_tab())
+    assert layout.count("tech-radar-col-replicate_trending") == 1  # one column id, in the grid
+    assert "🔮 Replicate" in layout
+
+    import run_all_etl_orchestrator as orch
+
+    assert "src/etl/ai_platforms/replicate_models_etl.py" in orch.ETL_SCRIPTS  # its writer runs in the cycle
+
+
+def test_t407_without_the_key_the_column_says_why_it_is_empty(tmp_path, monkeypatch):
+    """The ETL skips itself without REPLICATE_API_TOKEN and writes no file: the column names what is missing, in Spanish, instead
+    of the line of a source whose ETL is yet to run. A source with no words of its own keeps that line."""
+    monkeypatch.setattr(tab, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(tab, "_RADAR_CACHE", tab.TTLDataCache(ttl_seconds=300))
+
+    section = str(tab._render_source_section(next(s for s in tab.RADAR_SOURCES if s["key"] == "replicate_trending")))
+    assert "🔮 Replicate" in section and "REPLICATE_API_TOKEN" in section and "No data yet" not in section
+    other = str(tab._render_source_section(next(s for s in tab.RADAR_SOURCES if s["key"] == "ollama")))
+    assert "No data yet. Run the ETL for Ollama." in other
+
+
+def test_t407_replicate_trending_renders_in_por_fuente_grid_and_the_unified_feed(tmp_path, monkeypatch):
+    monkeypatch.setattr(tab, "get_project_root", lambda: str(tmp_path))
+    monkeypatch.setattr(tab, "_RADAR_CACHE", tab.TTLDataCache(ttl_seconds=300))
+    model = "https://replicate.com/stability-ai/sdxl"
+    _write(tmp_path, "ai_platforms/replicate_trending_latest.json", [{"title": "stability-ai/sdxl", "link": model, "url": model, "summary": "image", "fetched_at": "2026-12-16T12:00:00+00:00"}])
+    source = next(s for s in tab.RADAR_SOURCES if s["key"] == "replicate_trending")
+
+    section = str(tab._render_source_section(source))
+    assert "🔮 Replicate" in section and "stability-ai/sdxl" in section and "image" in section and "REPLICATE_API_TOKEN" not in section
+    only = str(tab._render_unified_feed(source_filter="replicate_trending"))
+    assert "stability-ai/sdxl" in only and " · AI" in only  # the row carries its category
+    assert "replicate_trending" in [o["value"] for o in tab._unified_source_options()]
+
+
 def test_t075_unraid_column_relabeled_to_announcements():
     # The feed switch (news_get_unraid_forums) is surfaced in the tab label.
     source = next(s for s in tab.RADAR_SOURCES if s["key"] == "unraid_forums")

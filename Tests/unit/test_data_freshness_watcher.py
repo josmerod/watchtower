@@ -1317,7 +1317,7 @@ def test_every_file_the_tech_radar_tab_reads_is_watched():
     watched = {entry["path"] for entry in SOURCE_FILES}
     unread = sorted(f"{source['key']} ({rel})" for source in RADAR_SOURCES for rel in _files_of(source) if rel not in watched)
     assert unread == []
-    assert sum(len(_files_of(source)) for source in RADAR_SOURCES) == 24  # 22 columns with one file, one that merges two
+    assert sum(len(_files_of(source)) for source in RADAR_SOURCES) == 25  # 23 columns with one file, one that merges two (the 23rd is Replicate's trending, T-407)
 
 
 # The sixteen outputs, each with the script of the cycle that writes it.

@@ -155,5 +155,18 @@ def test_the_models_are_saved_dated_and_latest_never_with_the_key(root: Path, mo
         text = path.read_text(encoding="utf-8")
         saved = json.loads(text)
         assert [(item["name"], item["owner"], item["url"], item["platform"]) for item in saved] == [SDXL]
+        # shaped for the column of the Tech Radar (T-407), as the records of Ollama are
+        assert [(item["title"], item["link"], item["summary"]) for item in saved] == [("stability-ai/sdxl", SDXL[2], "image")]
+        assert "source" not in saved[0]  # the column names its file: no key of a registry to name
         assert saved[0]["fetched_at"].endswith("+00:00")
         assert KEY not in text
+
+
+def test_a_model_without_an_owner_is_titled_by_its_name_and_its_summary_keeps_the_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fields the Tech Radar reads (T-407): the title says owner and name, or the name alone; the summary joins the tags that are words."""
+    monkeypatch.setenv(replicate.ENV_KEY, KEY)
+    answer(monkeypatch, 200, json.dumps({"results": [{"model": {"name": "flux-dev", "url": "https://replicate.com/flux-dev"}, "tags": ["image", 7, None]}]}))
+
+    [item] = replicate.fetch_replicate_trending()
+
+    assert (item["title"], item["link"], item["summary"], item["tags"]) == ("flux-dev", "https://replicate.com/flux-dev", "image", ["image", 7, None])

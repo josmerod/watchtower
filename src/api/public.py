@@ -63,6 +63,7 @@ RADAR_SOURCES: list[dict[str, Any]] = [
     {"key": "google_ai", "files": ["news/google_ai_blog_latest.json"], "category": "AI"},
     {"key": "verge_ai", "files": ["news/verge_ai_latest.json"], "category": "AI"},
     {"key": "ollama", "files": ["ai_platforms/ollama_library_latest.json"], "category": "Local LLM"},
+    {"key": "replicate_trending", "files": ["ai_platforms/replicate_trending_latest.json"], "category": "AI"},
     {"key": "kdnuggets", "files": ["kdnuggets/kdnuggets.json"], "category": "Data Science"},
     {"key": "cloud_updates", "files": ["cloud_updates/cloud_updates_latest.json"], "category": "Cloud"},
     {"key": "azure_blog", "files": ["news/azure_blog_latest.json"], "category": "Cloud"},

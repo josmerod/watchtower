@@ -58,6 +58,10 @@ RADAR_SOURCES: list[dict[str, Any]] = [
     # T-075: newest models from the public ollama.com/library (server-rendered,
     # verified stable). ETL: src/etl/ai_platforms/ollama_library_etl.py.
     {"key": "ollama", "label": "🦙 Ollama", "file": "ai_platforms/ollama_library_latest.json", "category": "Local LLM"},
+    # T-407: the trending models of Replicate, from the keyed ETL of the same folder. Without REPLICATE_API_TOKEN the ETL
+    # skips itself and the file is never written: the column then says why it is empty, in its own words ("empty").
+    # ETL: src/etl/ai_platforms/replicate_models_etl.py.
+    {"key": "replicate_trending", "label": "🔮 Replicate", "file": "ai_platforms/replicate_trending_latest.json", "category": "AI", "empty": "Sin la clave de Replicate (REPLICATE_API_TOKEN en .env) no corre."},
     {"key": "kdnuggets", "label": "📊 KDnuggets", "file": "kdnuggets/kdnuggets.json", "category": "Data Science"},
     {"key": "cloud_updates", "label": "☁️ Cloud Updates", "file": "cloud_updates/cloud_updates_latest.json", "category": "Cloud"},
     # T-082: Azure blog — widens cloud coverage beyond the AWS-centric
@@ -263,7 +267,7 @@ def _render_source_section(source: dict[str, Any], search_term: str | None = Non
     if not articles:
         return [
             html.H6(source["label"], className="mb-2"),
-            dbc.Alert(f"No data yet. Run the ETL for {source['label'].split(' ', 1)[-1]}.", color="light", className="small"),
+            dbc.Alert(source.get("empty") or f"No data yet. Run the ETL for {source['label'].split(' ', 1)[-1]}.", color="light", className="small"),
         ]
     if search_term:
         articles = filter_content(search_term, articles, _SEARCHABLE_FIELDS)
