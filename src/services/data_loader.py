@@ -176,10 +176,10 @@ KNOWLEDGE_SOURCES_CONFIG = {
         "path": get_data_path("open_source_intelligence", "output", "latest.json"),
         "name": "Open Source Projects",
     },
-    "reddit_opensource": {
-        "path": get_data_path("reddit_unified", "reddit_opensource_latest.json"),
-        "name": "Reddit Open Source",
-    },
+    # Reddit left on 2026-12-16 (T-260, the user's answer): its feeds have answered nothing since 2026-11-17 and there is
+    # no app to read its JSON API with. Its four entries (Reddit Open Source, Reddit Tech, HypeURLs and Reddit XTeink) and
+    # the community pulse of the Tech Radar are hidden from the panel and the API; the ETL stays in the cycle, its files
+    # stay on disk and its rows in the freshness watcher. The commit that hid them says how to bring them back.
     "gooddevs": {
         "path": get_data_path("gooddevs", "gooddevs_latest.json"),
         "name": "Good Devs",
@@ -202,15 +202,8 @@ KNOWLEDGE_SOURCES_CONFIG = {
         "name": "HN Ask",
         "dedupe": "keep_query",  # every post at news.ycombinator.com/item?id=... : 22 posts kept as one (T-244)
     },
-    "reddit_tech": {
-        "path": get_data_path("reddit_unified", "reddit_tech_latest.json"),
-        "name": "Reddit Tech",
-    },
     "devto": {"path": get_data_path("devto", "devto.json"), "name": "Dev.to"},
-    "hypeurls": {"path": get_data_path("reddit_unified", "reddit_news_latest.json"), "name": "HypeURLs"},
-    # T-133: the "XTeink" subtab, the posts of the Xteink readers' subreddits with the releases of the third-party firmwares.
-    # T-249: "optional" — until the ETL produces the file the source is empty and says so at INFO, where a missing file of any other source is an error.
-    "reddit_xteink": {"path": get_data_path("reddit_unified", "reddit_xteink_latest.json"), "name": "Reddit XTeink", "optional": True},
+    # T-133: the "XTeink" subtab, the releases of the third-party firmwares (and, until T-260, the posts of the Xteink readers' subreddits).
     "xteink_firmware": {"path": get_data_path("xteink", "xteink_firmware_latest.json"), "name": "XTeink Firmware"},
     "lesswrong": {
         "path": get_data_path("lesswrong", "lesswrong_latest.json"),

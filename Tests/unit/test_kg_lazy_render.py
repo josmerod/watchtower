@@ -608,9 +608,9 @@ def _optional_repository(path):
     return tab.KnowledgeGardenRepository(str(path), "Reddit XTeink", optional=True)
 
 
-def test_only_the_xteink_posts_are_an_optional_source():
-    assert [key for key, cfg in KNOWLEDGE_SOURCES_CONFIG.items() if cfg.get("optional")] == ["reddit_xteink"]
-    assert KNOWLEDGE_SOURCES_CONFIG["reddit_xteink"]["optional"] is True
+def test_no_source_of_the_garden_is_optional_today():
+    """The posts of XTeink were the only optional source (T-249) until Reddit was hidden (T-260). The mechanism stays for the next source whose file is not produced yet."""
+    assert [key for key, cfg in KNOWLEDGE_SOURCES_CONFIG.items() if cfg.get("optional")] == []
 
 
 def test_an_optional_source_with_no_file_yet_is_empty_and_logs_one_info_line_per_cache_period(tmp_path, caplog):

@@ -71,14 +71,16 @@ def _write(tmp_path, rel, articles):
     target.write_text(json.dumps(articles), encoding="utf-8")
 
 
-def test_pulse_source_merges_and_dedups(tmp_path, monkeypatch):
+def test_a_source_that_reads_several_files_merges_and_dedups(tmp_path, monkeypatch):
+    """No column reads several files today (the community pulse of Reddit, which read two, left with T-260): a made-up source stands in."""
     monkeypatch.setattr(tab, "get_project_root", lambda: str(tmp_path))
     monkeypatch.setattr(tab, "_RADAR_CACHE", tab.TTLDataCache(ttl_seconds=300))  # isolate from other tests' cached loads
-    _write(tmp_path, "reddit_unified/SelfHosted_latest.json", [{"title": "a", "url": "https://x/1"}, {"title": "dup", "url": "https://x/2"}])
-    _write(tmp_path, "reddit_unified/homelab_latest.json", [{"title": "dup-homelab", "url": "https://x/2"}, {"title": "b", "url": "https://x/3"}])
-    source = {"key": "pulse", "label": "pulse", "files": ["reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json"]}
+    _write(tmp_path, "made_up/first_latest.json", [{"title": "a", "url": "https://x/1"}, {"title": "dup", "url": "https://x/2"}])
+    _write(tmp_path, "made_up/second_latest.json", [{"title": "dup-second", "url": "https://x/2"}, {"title": "b", "url": "https://x/3"}])
+    source = {"key": "made_up", "label": "made up", "files": ["made_up/first_latest.json", "made_up/second_latest.json"]}
+    monkeypatch.setattr(tab, "RADAR_SOURCES", [source])  # the loader reads the files of the table alone
     merged = tab._load_source_data(source)
-    assert len(merged) == 3  # https://x/2 appears in both feeds, kept once
+    assert len(merged) == 3  # https://x/2 appears in both files, kept once
 
 
 def test_sortable_date_orders_newest_first_undated_last():

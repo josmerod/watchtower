@@ -5,10 +5,10 @@ and updates across cloud computing, generative AI, artificial intelligence,
 and self-hosted applications/tools. Consolidates sources that were previously
 scattered across the News tab (Google AI Blog, KDnuggets, Cloud Updates) plus
 dedicated sources: selfh.st + LinuxServer.io (self-hosting), the Hacker News
-front page via Algolia (discussion), the r/SelfHosted + r/homelab community
-pulse from the reddit_unified ETL, the T-070 additions: Lobsters (dev
+front page via Algolia (discussion), the T-070 additions: Lobsters (dev
 link-aggregator), Phoronix (Linux/hardware), and the Unraid community forums
-(spec 13 source table), plus the T-078 additions: GitHub Trending (open
+(spec 13 source table; the r/SelfHosted + r/homelab community pulse of that
+spec left on 2026-12-16, T-260), plus the T-078 additions: GitHub Trending (open
 source), ServeTheHome (server hardware) and Xataka (Spanish tech media),
 and the T-082 additions: Lemmy communities (federated self-hosting pulse),
 Product Hunt (product launches) and the Azure blog (cloud). The GCP blog
@@ -51,7 +51,8 @@ logger = get_logger(__name__)
 
 # Source definitions: key -> (label, data file path relative to data/, icon).
 # A source may read several files ("files") which are merged and de-duplicated
-# — used by the community-pulse column (r/SelfHosted + r/homelab, spec 13).
+# — no column does today: the community pulse of r/SelfHosted + r/homelab that
+# did (spec 13) left on 2026-12-16 (T-260), with its subreddits answering nothing.
 RADAR_SOURCES: list[dict[str, Any]] = [
     {"key": "google_ai", "label": "🧠 Google AI Blog", "file": "news/google_ai_blog_latest.json", "category": "AI"},
     {"key": "verge_ai", "label": "⚡ The Verge AI", "file": "news/verge_ai_latest.json", "category": "AI"},
@@ -69,12 +70,6 @@ RADAR_SOURCES: list[dict[str, Any]] = [
     # src/etl/news/news_get_azure_blog.py.
     {"key": "azure_blog", "label": "☁️ Azure Blog", "file": "news/azure_blog_latest.json", "category": "Cloud"},
     {"key": "selfhosted", "label": "🏠 Self-Hosted", "file": "selfhosted/selfhosted_latest.json", "category": "Self-Hosting"},
-    {
-        "key": "reddit_pulse",
-        "label": "💬 r/SelfHosted + r/homelab",
-        "files": ["reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json"],
-        "category": "Self-Hosting",
-    },
     # T-070: Unraid community threads — Invision feed from forums.unraid.net
     # (the user runs Unraid; forums.unraid.tv is dead). T-075 switched the feed
     # to the focused News & Announcements forum (/forum/7-announcements.xml/,

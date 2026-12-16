@@ -142,10 +142,10 @@ def test_an_entry_that_names_its_feed_keeps_what_its_reader_says(monkeypatch):
 
 
 def test_an_entry_without_a_source_shows_its_source_as_before(monkeypatch):
-    """HN Ask and the Reddit listings write no ``source``: the entry shows the name of its source, as it always did."""
-    _serve(monkeypatch, reddit_tech=[{"title": "A post", "url": "https://example.test/post", "published_at": "2026-12-05T10:00:00Z"}])
+    """HN Ask writes no ``source``: the entry shows the name of its source, as it always did (the Reddit listings, which wrote none either, left with T-260)."""
+    _serve(monkeypatch, hackernews_ask=[{"title": "A question", "url": "https://example.test/item?id=1", "published_at": "2026-12-05T10:00:00Z"}])
 
-    assert _fuente(tab._knowledge_view(["reddit_tech"], display_name="Reddit Tech")["content"]) == ["Reddit Tech"]
+    assert _fuente(tab._knowledge_view(["hackernews_ask"], display_name="HN Ask")["content"]) == ["HN Ask"]
 
 
 def test_the_search_finds_an_entry_by_its_name_and_still_by_its_key(monkeypatch):

@@ -68,11 +68,6 @@ RADAR_SOURCES: list[dict[str, Any]] = [
     {"key": "cloud_updates", "files": ["cloud_updates/cloud_updates_latest.json"], "category": "Cloud"},
     {"key": "azure_blog", "files": ["news/azure_blog_latest.json"], "category": "Cloud"},
     {"key": "selfhosted", "files": ["selfhosted/selfhosted_latest.json"], "category": "Self-Hosting"},
-    {
-        "key": "reddit_pulse",
-        "files": ["reddit_unified/SelfHosted_latest.json", "reddit_unified/homelab_latest.json"],
-        "category": "Self-Hosting",
-    },
     {"key": "unraid_forums", "files": ["news/unraid_forums_latest.json"], "category": "Self-Hosting"},
     {"key": "lemmy", "files": ["news/lemmy_latest.json"], "category": "Self-Hosting"},
     {"key": "infoq", "files": ["infoq/infoq_news.json"], "category": "Engineering"},
