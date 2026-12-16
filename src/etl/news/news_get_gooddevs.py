@@ -35,7 +35,6 @@ RSS_URLS: list[str] = [
     "https://www.jeffgeerling.com/blog.xml",
     "https://fabiensanglard.net/rss.xml",
     "https://blog.jgc.org/feeds/posts/default",
-    "https://www.reddit.com/domain/gwern.net/.rss",
     "https://martinfowler.com/feed.atom",
     "https://pluralistic.net/feed/",
     "https://dynomight.net/feed.xml",
