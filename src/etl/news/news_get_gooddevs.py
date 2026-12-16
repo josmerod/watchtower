@@ -122,18 +122,18 @@ def get_gooddevs_articles(max_retries: int = 3, retry_delay: int = 5) -> list[di
     articles = []
 
     for rss_url in RSS_URLS:
-        logger.info(f"Processing RSS feed: {rss_url}")
+        logger.info(f"Processing RSS feed: {host(rss_url)}")
 
-        logger.info(f"Fetching RSS feed from {rss_url}")
+        logger.info(f"Fetching RSS feed from {host(rss_url)}")
         try:
             feed = _fetch_feed(rss_url, host(rss_url), max_retries, retry_delay)
         except GoodDevsFeedUnavailable:
             continue  # logged with its cause by ``_fetch_feed``: one dead feed is not a dead source
         if not feed.entries:
-            logger.warning(f"No entries found in RSS feed from {rss_url}")
+            logger.warning(f"No entries found in RSS feed from {host(rss_url)}")
             continue
 
-        logger.debug(f"Found {len(feed.entries)} entries in RSS feed from {rss_url}")
+        logger.debug(f"Found {len(feed.entries)} entries in RSS feed from {host(rss_url)}")
 
         # Extract domain from the URL to use as a source identifier
         source_domain = re.search(r"https?://(?:www\.)?([^/]+)", rss_url)
@@ -274,20 +274,9 @@ def main():
         latest_file = os.path.join(output_dir, "gooddevs_latest.json")
         write_json_whole(latest_file, processed_articles)
 
-        # Also save as CSV for easier viewing
-        csv_file = os.path.join(output_dir, f"gooddevs_{timestamp}.csv")
-        import pandas as pd
+        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file}")
 
-        pd.DataFrame(processed_articles).to_csv(csv_file, index=False)
-        logger.debug(f"Saved CSV data to {csv_file}")
-
-        # Save latest CSV version
-        latest_csv = os.path.join(output_dir, "gooddevs_latest.csv")
-        pd.DataFrame(processed_articles).to_csv(latest_csv, index=False)
-
-        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
-
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in Good Devs ETL process: {type(e).__name__}")
         raise
