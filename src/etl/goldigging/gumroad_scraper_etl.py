@@ -579,7 +579,7 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             return None
 
     def load(self, data: list[GumroadProduct]) -> None:
-        """Load the transformed products into JSON and CSV files, merging with existing data.
+        """Load the transformed products into the JSON file, merging with existing data.
 
         Raises:
             ETLError: The file of the run before could not be read whole, or one of its records is not a product the model takes
@@ -612,17 +612,6 @@ class GumroadScraperETL(BaseETL[GumroadRawData, GumroadProduct]):
             # class ends the run, and the file of the run before stays as it is.
             self.logger.error(f"Error saving JSON file: {error_text(e)}")
             raise ETLError(f"The JSON file of this run could not be written ({error_text(e)}): nothing was saved and the previous file is kept", etl_name=self.name, phase="load") from e
-
-        # Save as CSV
-        csv_file = self.output_dir / "gumroad_free_products.csv"
-        try:
-            import pandas as pd
-
-            df = pd.DataFrame(products_data)
-            df.to_csv(csv_file, index=False, encoding="utf-8")
-            self.logger.info(f"Saved {len(products_data)} products to {csv_file}")
-        except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-            self.logger.error(f"Error saving CSV file: {error_text(e)}")
 
 
 def main():

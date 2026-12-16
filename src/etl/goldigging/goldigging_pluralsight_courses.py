@@ -328,23 +328,7 @@ class PluralsightETL(BaseETL[dict, PluralsightCourseModel]):
 
             self.logger.info(f"Saved {len(final_courses)} unique courses to {output_file}")
 
-            # Also save to CSV for easier viewing
-            csv_file = self.output_dir / "pluralsight_courses.csv"
-            try:
-                import pandas as pd
-
-                df = pd.DataFrame(final_courses)
-                # Drop description to avoid CSV formatting issues
-                if "description" in df.columns:
-                    df = df.drop(columns=["description"])
-                df.to_csv(csv_file, index=False)
-                self.logger.info(f"Also saved courses to CSV: {csv_file}")
-            except ImportError:
-                self.logger.info("Pandas not available, skipping CSV export")
-            except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data
-                self.logger.warning(f"Could not save to CSV: {error_text(e)}")
-
-        except Exception as e:  # broad by design: whole save function incl. json + pandas
+        except Exception as e:  # broad by design: whole save function incl. json
             self.logger.error(f"Error saving courses: {error_text(e)}")
             raise
 

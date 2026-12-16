@@ -124,7 +124,7 @@ def _what_the_decoder_says(text: str) -> str:
 
 
 def test_through_the_base_class_a_run_whose_file_of_the_run_before_cannot_be_read_ends_with_error_and_writes_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    """T-496. The run reads one course, and then its load reads the file of the run before, which was cut where a run died. Until 2026-12-09 a line of warning said so and the run saved its one course over the file: every course only the file held was lost, and the run ended well. The load fails, and the run ends with ``ETLError``: the file stays byte for byte, no CSV is written, and the page was read once."""
+    """T-496. The run reads one course, and then its load reads the file of the run before, which was cut where a run died. Until 2026-12-09 a line of warning said so and the run saved its one course over the file: every course only the file held was lost, and the run ended well. The load fails, and the run ends with ``ETLError``: the file stays byte for byte, and the page was read once."""
     etl = module.PluralsightETL(max_pages=1)
     etl.max_retries = 0  # one ask of the load: the base class asks again what failed, and what it says then is read in the file of Gumroad
     reads: list[int] = []
@@ -139,7 +139,6 @@ def test_through_the_base_class_a_run_whose_file_of_the_run_before_cannot_be_rea
 
     assert error_text(caught.value) == f"ETLError: ETL process 'pluralsight_courses' failed: ETLError: {reason}"
     assert the_file.read_bytes() == CUT  # the file of the run before, byte for byte: not what the run read alone
-    assert not (etl.output_dir / "pluralsight_courses.csv").exists()
     assert reads == [1]  # the page was read once: the base class asks the load again, not the reading
     assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
     assert _loud(etl, caplog) == [("ERROR", reason), ("ERROR", f"load failed after 1 attempt: ETLError: {reason}")]

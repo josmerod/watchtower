@@ -329,11 +329,6 @@ def _the_json_file(monkeypatch, etl, page, mistake) -> None:
     monkeypatch.setattr(viajeros, "write_json_whole", failing_at_once_with(mistake))
 
 
-def _the_csv_file(monkeypatch, etl, page, mistake) -> None:
-    """The CSV file cannot be written."""
-    monkeypatch.setattr("pandas.DataFrame.to_csv", failing_at_once_with(mistake))
-
-
 HANDLERS = [
     pytest.param(_Handler("in a page", _the_evidence, "WARNING", "The HTML of page 1 could not be kept as evidence", PlaywrightError), id="the-evidence"),
     pytest.param(_Handler("in a page", _the_wait, "WARNING", "Timeout waiting for selectors", PlaywrightTimeoutError), id="the-wait"),
@@ -342,7 +337,6 @@ HANDLERS = [
     pytest.param(_Handler("in a page", _the_html_of_a_card, "WARNING", "Error extracting single deal", PlaywrightError), id="a-single-deal"),
     pytest.param(_Handler("in the transform", _the_price, "ERROR", "Error parsing deal data for vp_1_1", KeyError), id="parse"),
     pytest.param(_Handler("in the load", _the_json_file, "ERROR", "Error saving JSON file", OSError), id="the-json-file"),
-    pytest.param(_Handler("in the load", _the_csv_file, "ERROR", "Error saving CSV file", ValueError), id="the-csv-file"),
 ]
 
 
@@ -364,9 +358,6 @@ def test_a_handler_says_the_class_of_an_error_whose_message_names_an_address(mon
                     etl.load([a_deal()])
                 assert caught.value.__cause__ is mistake  # the error of the write is under the one the load ends with
                 assert not (etl.output_dir / "viajeros_piratas_deals.json").exists()  # the file whose write failed is not there, as before
-            else:
-                etl.load([a_deal()])
-                assert (etl.output_dir / "viajeros_piratas_deals.json").exists()  # the JSON is written; the CSV is the one that failed, as before
 
     loud = [(record.levelname, record.getMessage()) for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith(handler.line)]
     assert loud == [(handler.level, f"{handler.line}: {handler.kind.__name__}")]

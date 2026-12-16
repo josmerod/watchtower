@@ -41,9 +41,8 @@ EMPTY_GRID = "<html><body><div class='catalog-grid__results'></div></body></html
 MAINTENANCE = "<html><body><h1>We will be back soon</h1></body></html>"
 EMPTY_GRID_WITH_NEXT = "<html><head><link rel='next' href='?sort=created-up&page=2'></head><body><div class='catalog-grid__results'></div></body></html>"
 
-# What a good run left: a failed run must leave the three files as they are, and add nothing next to them.
+# What a good run left: a failed run must leave the two files as they are, and add nothing next to them.
 PREVIOUS_CATALOG = b'[{"title": "Yesterday Course", "url": "https://www.classcentral.com/course/yesterday/", "scraped_at": "2026-12-04T06:00:00.000000"}]'
-PREVIOUS_CSV = b"title,url\nYesterday Course,https://www.classcentral.com/course/yesterday/\n"
 PREVIOUS_LAST_RUN = b'{"timestamp": "2026-12-04T06:00:00.000000", "courses_count": 1}'
 
 
@@ -219,10 +218,9 @@ def _saved(root: Path) -> dict[str, bytes]:
 
 
 def _previous_run(root: Path) -> dict[str, bytes]:
-    """The three files a good run left; the same dictionary is what a failed run must leave."""
+    """The two files a good run left; the same dictionary is what a failed run must leave."""
     (root / OUTPUT).mkdir(parents=True)
     (root / OUTPUT / "coursera_courses.json").write_bytes(PREVIOUS_CATALOG)
-    (root / OUTPUT / "coursera_courses.csv").write_bytes(PREVIOUS_CSV)
     (root / OUTPUT / "last_run_info.json").write_bytes(PREVIOUS_LAST_RUN)
     return _saved(root)
 
@@ -266,7 +264,7 @@ def test_a_run_where_every_page_loads_saves_nothing_under_debug(monkeypatch: pyt
     assert _debug_files(root) == [] and not (root / DEBUG).exists()
     assert site.screenshots == []  # no screenshot of a page that loads
     assert not [message for message in _lines(caplog, logging.INFO) if message.startswith("Saved debug info")]  # and the line that said so is gone
-    assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
+    assert set(_saved(root)) == {"coursera_courses.json", "last_run_info.json"}
 
 
 def test_a_page_that_loads_and_brings_no_course_is_an_empty_answer(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -364,7 +362,7 @@ def test_when_the_browser_holds_nothing_one_line_says_so_and_no_file_is_written(
 
 
 def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """A page with courses: the run ends, and the catalog, the run's record and the CSV hold them as they always did."""
+    """A page with courses: the run ends, and the catalog and the run's record hold them as they always did."""
     site = _site(monkeypatch, {1: _catalog(_course("alpha", "Alpha Course"), _course("zeta", "Zeta Course"))})
 
     run_coroutine(etl.main_async(max_pages=1))
@@ -374,7 +372,7 @@ def test_a_page_with_courses_is_saved_as_before(monkeypatch: pytest.MonkeyPatch,
     assert all(course["scraped_at"] for course in saved)
     last_run = json.loads((root / OUTPUT / "last_run_info.json").read_text(encoding="utf-8"))
     assert last_run["courses_count"] == 2 and datetime.fromisoformat(last_run["timestamp"]).tzinfo is not None  # the time of the run, with its zone
-    assert set(_saved(root)) == {"coursera_courses.json", "coursera_courses.csv", "last_run_info.json"}
+    assert set(_saved(root)) == {"coursera_courses.json", "last_run_info.json"}
     assert site.urls == [HOME, f"{etl.ClassCentralScraper.BASE_URL}?sort=created-up&page=1"]  # the cookie visit, then the one page asked for
 
 
@@ -439,7 +437,7 @@ def test_a_page_without_courses_fails_the_run_and_keeps_the_previous_files(monke
         run_coroutine(etl.main_async(max_pages=3))
 
     assert site.visited == visits
-    assert _saved(root) == previous  # the catalog, its CSV and the record of the last good run
+    assert _saved(root) == previous  # the catalog and the record of the last good run
     assert _debug_files(root) == [] and site.screenshots == []  # what the browser got is not kept: the page loaded
     assert [message for message in _lines(caplog, logging.INFO) if "courses found" in message] == [f"No courses found on page {number}" for number in visits[1:]]  # said at INFO, once per page that lists none: it was an ERROR
     assert not [line for line in _loud_lines(caplog) if "courses found" in line[1]]  # and nothing of it at WARNING or above
@@ -490,7 +488,7 @@ def test_a_failed_write_fails_the_run_and_leaves_the_previous_catalog(monkeypatc
     with pytest.raises(OSError, match="No space left on device"):
         run_coroutine(etl.main_async(max_pages=1))
 
-    assert _saved(root) == previous  # the catalog of the last good run, its CSV and its record; no temporary file left
+    assert _saved(root) == previous  # the catalog of the last good run and its record; no temporary file left
 
 
 # --- A failed run is logged once ---

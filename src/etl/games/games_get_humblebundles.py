@@ -2,7 +2,7 @@
 
 This module uses Playwright to scrape active game, book, and software
 bundles from the Humble Bundle website. The scraped data is then
-processed and saved into JSON and CSV files.
+processed and saved into JSON files.
 
 Each listing page embeds an object per bundle (title, URL, end date, item count, the first item titles). The
 ETL reads those; reading the tiles alone gave a title and "Pay what you want", and nothing else.
@@ -816,7 +816,7 @@ class HumbleBundleScraper:
 
 
 def save_humblebundle_bundles(bundles: list[dict[str, Any]]) -> None:
-    """Saves Humble Bundle data to JSON and CSV in the data/games directory.
+    """Saves Humble Bundle data to JSON in the data/games directory.
 
     Args:
         bundles: List of bundle metadata dictionaries.
@@ -826,16 +826,10 @@ def save_humblebundle_bundles(bundles: list[dict[str, Any]]) -> None:
     ensure_directories(["data/games"])
 
     json_path = os.path.join(output_dir, "humblebundles.json")
-    csv_path = os.path.join(output_dir, "humblebundles.csv")
 
     write_json_whole(json_path, bundles)
 
-    import pandas as pd
-
-    df = pd.DataFrame(bundles)
-    df.to_csv(csv_path, index=False)
-
-    logger.info(f"Saved Humble Bundle data to {json_path} and {csv_path}")
+    logger.info(f"Saved Humble Bundle data to {json_path}")
 
 
 async def get_humblebundle_data_async() -> list[dict[str, Any]]:

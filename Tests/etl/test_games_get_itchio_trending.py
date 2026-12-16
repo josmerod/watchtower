@@ -80,8 +80,8 @@ def _files(root: Path) -> dict[str, bytes]:
 # --- the run ---
 
 
-def test_a_page_with_games_is_saved_as_json_and_csv_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """A page with games: the run ends, and the two files hold them in the format they always had."""
+def test_a_page_with_games_is_saved_as_json_as_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """A page with games: the run ends, and the file holds them in the format it always had."""
     page = _page(_game("zeta", "Zeta Game", "Studio Z", "$4.99"), _game("alpha", "Alpha Game", "Studio A"))
     monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(page))
 
@@ -93,9 +93,6 @@ def test_a_page_with_games_is_saved_as_json_and_csv_as_before(monkeypatch: pytes
         ("Zeta Game", "Studio Z", "$4.99", "https://zeta.itch.io/zeta"),
     ]
     assert len({record["fetched_at"] for record in records}) == 1 and records[0]["fetched_at"]  # one clock for the whole run
-    lines = (root / CSV_FILE).read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "title|author|price|link|fetched_at"
-    assert [line.split("|")[:4] for line in lines[1:]] == [["Alpha Game", "Studio A", "Free", "https://alpha.itch.io/alpha"], ["Zeta Game", "Studio Z", "$4.99", "https://zeta.itch.io/zeta"]]
 
 
 @pytest.mark.parametrize("answer", [None, 500], ids=["the connection is refused", "the site answers 500"])
@@ -199,7 +196,7 @@ def test_a_card_is_recorded_by_the_title_and_the_author_it_states(monkeypatch: p
 
 
 def test_the_top_sellers_page_is_recorded_by_the_names_its_cards_state(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """The captured page, seven cards: the JSON list keeps its keys and the CSV its columns, and no price tag, sale tag or badge is left inside a title or an author."""
+    """The captured page, seven cards: the JSON list keeps its keys, and no price tag, sale tag or badge is left inside a title or an author."""
     monkeypatch.setattr(etl.requests, "get", lambda url, **kwargs: _Response(TOP_SELLERS.read_text(encoding="utf-8")))
 
     etl.get_itchio_trending()
@@ -208,9 +205,6 @@ def test_the_top_sellers_page_is_recorded_by_the_names_its_cards_state(monkeypat
     assert [list(record) for record in records] == [["title", "author", "price", "link", "fetched_at"]] * 7  # the keys, as before
     assert [(record["title"], record["author"], record["price"]) for record in records] == _stated()
     assert all(record["link"].startswith("https://") and record["fetched_at"] for record in records)
-    lines = (root / CSV_FILE).read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "title|author|price|link|fetched_at"  # the columns, as before
-    assert [line.split("|")[:3] for line in lines[1:]] == [list(values) for values in _stated()]
 
 
 @pytest.mark.parametrize(
@@ -343,11 +337,6 @@ def test_a_page_of_links_alone_records_the_links_that_state_a_title(monkeypatch:
         {"title": "Alpha Game", "author": "Unknown Author", "price": None, "link": GAME.format(slug="alpha"), "fetched_at": fetched_at},
         {"title": "Zeta Game", "author": "Unknown Author", "price": None, "link": GAME.format(slug="zeta"), "fetched_at": fetched_at},
     ]  # sorted by title, as the cards are
-    assert (root / CSV_FILE).read_text(encoding="utf-8").splitlines() == [
-        "title|author|price|link|fetched_at",
-        f"Alpha Game|Unknown Author||{GAME.format(slug='alpha')}|{fetched_at}",  # no price: an empty field
-        f"Zeta Game|Unknown Author||{GAME.format(slug='zeta')}|{fetched_at}",
-    ]
     assert _warnings(caplog) == []  # the link on a thumbnail is no record by design: nothing warns
 
 

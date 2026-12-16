@@ -309,13 +309,13 @@ def _pluralsight(root: Path, monkeypatch) -> whole.Saver:
 
 
 def _scavenging(root: Path, monkeypatch) -> whole.Saver:
-    """``_write_output``: ``courses_rss_entries.json`` and its CSV under ``data/goldigging_scavenging/output/``; its caller makes
+    """``_write_output``: ``courses_rss_entries.json`` under ``data/goldigging_scavenging/output/``; its caller makes
     the folder. A write that fails raises ``ETLError`` out of the helper and its callers (T-506); a value ``json`` refuses is an
     error line there still."""
     module = _module("src.etl.goldigging.goldigging_scavenging_etl")
     folder = root / "data" / "goldigging_scavenging" / "output"
     folder.mkdir(parents=True)
-    return whole.saver(lambda records: module._write_output(records, folder / "courses_rss_entries.json", folder / "courses_rss_entries.csv"), folder, raises_on_refused=False)
+    return whole.saver(lambda records: module._write_output(records, folder / "courses_rss_entries.json"), folder, raises_on_refused=False)
 
 
 def _gumroad(root: Path, monkeypatch) -> whole.Saver:

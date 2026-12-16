@@ -374,7 +374,7 @@ def test_a_file_of_the_run_before_that_cannot_be_read_whole_ends_its_reading_wit
 
 @pytest.mark.parametrize(("held", "reason"), NOT_READ_WHOLE)
 def test_through_the_base_class_a_run_whose_file_of_the_run_before_cannot_be_read_ends_with_error_and_writes_nothing(monkeypatch, caplog: pytest.LogCaptureFixture, held: bytes, reason: str) -> None:
-    """T-493. The search is read to its end, and then the load reads the file of the run before, which cannot be read whole. The base class asks the load again three times, and each ask fails the same way. The run ends with ``ETLError``: the file stays byte for byte, no CSV is written, and the search was read once."""
+    """T-493. The search is read to its end, and then the load reads the file of the run before, which cannot be read whole. The base class asks the load again three times, and each ask fails the same way. The run ends with ``ETLError``: the file stays byte for byte, and the search was read once."""
     browser = a_browser_over(monkeypatch, A_SEARCH_READ_TO_ITS_END)
     etl = a_scraper_with_a_previous_file()
     the_file().write_bytes(held)
@@ -388,7 +388,6 @@ def test_through_the_base_class_a_run_whose_file_of_the_run_before_cannot_be_rea
             ended = error
 
     assert the_file().read_bytes() == held  # the file of the run before, byte for byte: not what the run read alone
-    assert not the_file().with_suffix(".csv").exists()
     assert ended is not None and error_text(ended) == f"ETLError: ETL process 'gumroad_scraper' failed: ETLError: {reason}"
     assert browser.asked == [0, 2]  # the search was read once: the base class asks the load again, not the search
     assert etl.metrics.is_successful is False and etl.metrics.records_loaded == 0
