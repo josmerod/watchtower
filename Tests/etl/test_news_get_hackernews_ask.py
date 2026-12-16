@@ -36,7 +36,7 @@ LIST_URL = f"{API}/askstories.json"
 STORY_TIME = 1767229200
 STORY = {"id": 7, "title": "Ask HN: How do you test a feed?", "by": "alice", "score": 10, "descendants": 5, "time": STORY_TIME, "type": "story", "kids": [8, 9]}
 PREVIOUS = b'[{"title": "yesterday"}]\n'
-NAMES = ["hackernews_ask_latest.csv", "hackernews_ask_latest.json"]
+NAMES = ["hackernews_ask_latest.json"]
 
 
 class _Response:
@@ -78,7 +78,7 @@ def _api(monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any]) -> _Session:
 
 
 def _previous(root: Path) -> Path:
-    """The two ``_latest`` files of the last good run. A failed run must leave every one as it is."""
+    """The ``_latest`` file of the last good run. A failed run must leave it as it is."""
     folder = root / "data" / "hackernews_ask"
     folder.mkdir(parents=True)
     for name in NAMES:
@@ -232,8 +232,7 @@ def test_a_list_with_one_story_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     }
     assert no_waits == [0.1]  # the pause after a story
     (dated_json,) = list(folder.glob("hackernews_ask_2*.json"))
-    assert dated_json.read_bytes() == latest.read_bytes() and len(list(folder.glob("hackernews_ask_2*.csv"))) == 1
-    assert (folder / "hackernews_ask_latest.csv").read_bytes() != PREVIOUS
+    assert dated_json.read_bytes() == latest.read_bytes()
 
 
 def test_the_creation_date_names_the_instant_of_the_post_whatever_the_clock_of_the_machine(monkeypatch: pytest.MonkeyPatch, no_waits: list[float]) -> None:

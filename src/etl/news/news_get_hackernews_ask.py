@@ -9,10 +9,8 @@ Usage:
 
 Output:
     - JSON file: data/hackernews_ask/hackernews_ask_latest.json
-    - CSV file: data/hackernews_ask/hackernews_ask_latest.csv
 """
 
-import csv
 import os
 import time
 from datetime import UTC, datetime
@@ -339,7 +337,7 @@ def process_ask_hn_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def save_data(data: list[dict[str, Any]], output_dir: str) -> dict[str, str]:
-    """Save processed data to JSON and CSV files.
+    """Save processed data to JSON files.
 
     Args:
         data: List of processed Ask HN posts
@@ -354,43 +352,18 @@ def save_data(data: list[dict[str, Any]], output_dir: str) -> dict[str, str]:
 
     # File paths
     json_file = os.path.join(output_dir, f"hackernews_ask_{timestamp}.json")
-    csv_file = os.path.join(output_dir, f"hackernews_ask_{timestamp}.csv")
     latest_json = os.path.join(output_dir, "hackernews_ask_latest.json")
-    latest_csv = os.path.join(output_dir, "hackernews_ask_latest.csv")
 
     # Save JSON, each file whole: until T-391 it was dumped onto the previous one, with ``default=str``, which no record ever needed
     write_json_whole(json_file, data)
 
     write_json_whole(latest_json, data)
 
-    # Save CSV
-    if data:
-        # Flatten data for CSV
-        csv_data = []
-        for item in data:
-            flat_item = {**item}
-
-            # Convert lists to strings
-            if isinstance(flat_item.get("kids"), list):
-                flat_item["kids"] = ", ".join(map(str, flat_item["kids"]))
-
-            csv_data.append(flat_item)
-
-        fieldnames = csv_data[0].keys() if csv_data else []
-
-        for csv_path in [csv_file, latest_csv]:
-            with open(csv_path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(csv_data)
-
-    logger.info(f"Data saved to {json_file} and {csv_file}")
+    logger.info(f"Data saved to {json_file}")
 
     return {
         "json_file": json_file,
-        "csv_file": csv_file,
         "latest_json": latest_json,
-        "latest_csv": latest_csv,
     }
 
 

@@ -34,10 +34,8 @@ Usage:
 Output:
     - data/futuretools/futuretoolsnews.json  (latest, read by the dashboard)
     - data/futuretools/futuretoolsnews_<timestamp>.json
-    - data/futuretools/futuretoolsnews_<timestamp>.csv
 """
 
-import csv
 import os
 import re
 import time
@@ -320,10 +318,7 @@ def fetch_news_pages() -> list[dict[str, Any]]:
 
 
 def save_futuretools_entries(entries: list[dict[str, Any]]) -> None:
-    """Persist entries to ``data/futuretools/``: a JSON and a CSV file per run, and ``futuretoolsnews.json`` for the dashboard.
-
-    The CSV has one column per field, the metadata flattened into it.
-    """
+    """Persist entries to ``data/futuretools/``: a JSON file per run, and ``futuretoolsnews.json`` for the dashboard."""
     if not entries:
         raise ValueError("Nothing to save: the entries are empty")
 
@@ -333,29 +328,13 @@ def save_futuretools_entries(entries: list[dict[str, Any]]) -> None:
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_file = os.path.join(output_dir, f"futuretoolsnews_{timestamp}.json")
-    csv_file = os.path.join(output_dir, f"futuretoolsnews_{timestamp}.csv")
     # The dashboard reads this fixed filename (per src/services/data_loader.py).
     latest_json = os.path.join(output_dir, "futuretoolsnews.json")
 
     for path in (json_file, latest_json):
         write_json_whole(path, entries)
 
-    rows = []
-    for entry in entries:
-        flat: dict[str, Any] = {}
-        for key, value in entry.items():
-            if key == "categories":
-                flat[key] = ", ".join(value)
-            elif key != "metadata":
-                flat[key] = value
-        flat.update(entry["metadata"])
-        rows.append(flat)
-    with open(csv_file, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-
-    logger.info(f"Saved {len(entries)} FutureTools entries to {json_file}, {csv_file} and {latest_json}")
+    logger.info(f"Saved {len(entries)} FutureTools entries to {json_file} and {latest_json}")
 
 
 def main() -> int:

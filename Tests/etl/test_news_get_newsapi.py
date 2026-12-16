@@ -306,7 +306,7 @@ def test_the_lines_of_a_save_that_fails_name_the_type_of_the_error_and_never_its
         raise OSError(f"[Errno 28] No space left on device: {MARK}")
 
     monkeypatch.setattr(etl, "write_json_whole", lost)
-    assert set(etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))) == {"json_file", "csv_file", "latest_json", "latest_csv"}  # logged, never raised
+    assert set(etl.save_data([{"title": "A story"}], str(tmp_path / "newsapi"))) == {"json_file", "latest_json"}  # logged, never raised
 
     def refused(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError(MARK)

@@ -8,7 +8,6 @@ Usage:
 
 Output:
     - JSON file: data/hackernews/hackernews.json
-    - CSV file: data/hackernews/hackernews.csv
 """
 
 import os
@@ -215,30 +214,9 @@ def main():
         write_json_whole(output_file, processed_articles)
         logger.debug(f"Saved JSON data to {output_file}")
 
-        # Also save as CSV for easier viewing
-        csv_file = os.path.join(output_dir, "hackernews.csv")
-        import pandas as pd
+        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file}")
 
-        # Create a flattened version for CSV
-        csv_data = []
-        for item in processed_articles:
-            flat = {
-                "title": item["title"],
-                "url": item["url"],
-                "source": item["source"],
-                "published_at": item["published_at"],
-                "points": item["metadata"]["points"],
-                "comments_count": item["metadata"]["comments_count"],
-                "comments_url": item["metadata"]["comments_url"],
-            }
-            csv_data.append(flat)
-
-        pd.DataFrame(csv_data).to_csv(csv_file, index=False)
-        logger.debug(f"Saved CSV data to {csv_file}")
-
-        logger.info(f"Saved {len(processed_articles)} processed articles to {output_file} and {csv_file}")
-
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in Hacker News ETL process: {type(e).__name__}")
         raise

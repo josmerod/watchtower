@@ -217,9 +217,7 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
     """Save processed Kagi articles to JSON files by category.
 
     The JSON file is the one every reader opens: it is written beside itself and moved over it, so that no reader sees
-    half of it and a write that fails leaves the previous file; the run ends with it. The CSV copy next to it has no
-    reader either, but by then its JSON is written: a run that cannot write the copy is half done, so the cause is
-    logged and the run ends with it too.
+    half of it and a write that fails leaves the previous file; the run ends with it.
 
     Args:
         processed_data: Dictionary mapping category names to lists of processed article dictionaries
@@ -251,20 +249,6 @@ def save_kagi_articles(processed_data: dict[str, list[dict[str, Any]]]) -> None:
             logger.error(f"Error saving Kagi {category} articles to JSON: {type(e).__name__}")
             raise  # nothing reads a Kagi category without this file: the run has failed, and main() re-raises
 
-        # Also save as CSV for easier viewing. No reader opens it, but its JSON is written by then: a copy that stays
-        # unwritten is half a save, so the run ends with the cause instead of going on as if nothing happened.
-        csv_file = os.path.join(output_dir, f"kagi_{category}.csv")
-        try:
-            import pandas as pd
-
-            df = pd.DataFrame(articles)
-            df.to_csv(csv_file, index=False, encoding="utf-8")
-            logger.info(f"Saved Kagi {category} articles to {csv_file}")
-        except Exception as e:  # broad by design: pandas DataFrame/CSV serialization of scraped data, and its import
-            # The type of the error alone: its message may quote an address (T-397).
-            logger.error(f"Error saving Kagi {category} articles to CSV: {type(e).__name__}")
-            raise  # the JSON is written and this copy is not: the run has failed, and main() re-raises
-
 
 def main():
     """Main function to fetch and process Kagi RSS articles."""
@@ -286,7 +270,7 @@ def main():
         total_articles = sum(len(articles) for articles in processed_data.values())
         logger.info(f"Kagi RSS ETL process completed successfully. Total articles processed: {total_articles}")
 
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in Kagi RSS ETL process: {type(e).__name__}")
         raise

@@ -12,8 +12,6 @@ No test touches the network: ``requests.get`` is faked. No test reads or writes 
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import logging
 import socket
@@ -78,18 +76,16 @@ def _healthy(overrides: dict[str, bytes | type[Exception]]) -> dict[str, bytes |
 
 
 def _previous(root: Path) -> Path:
-    """The two files of the last good run. A failed run must leave every one as it is."""
+    """The file of the last good run. A failed run must leave it as it is."""
     folder = root.joinpath(*FOLDERS)
     folder.mkdir(parents=True)
-    for name in ("podcasts_latest.json", "podcasts_latest.csv"):
-        (folder / name).write_bytes(PREVIOUS)
+    (folder / "podcasts_latest.json").write_bytes(PREVIOUS)
     return folder
 
 
 def _assert_kept(folder: Path) -> None:
-    assert sorted(path.name for path in folder.iterdir()) == ["podcasts_latest.csv", "podcasts_latest.json"]  # no timestamped copy of a failed run
-    for name in ("podcasts_latest.json", "podcasts_latest.csv"):
-        assert (folder / name).read_bytes() == PREVIOUS
+    assert sorted(path.name for path in folder.iterdir()) == ["podcasts_latest.json"]  # no timestamped copy of a failed run
+    assert (folder / "podcasts_latest.json").read_bytes() == PREVIOUS
 
 
 @pytest.fixture(autouse=True)
@@ -177,7 +173,6 @@ def test_a_feed_with_one_entry_is_saved_as_before(monkeypatch: pytest.MonkeyPatc
     assert {key: value for key, value in first["metadata"].items() if key != "processed_at"} == {"api_source": "rss", "episode_id": link, "feed_source": etl.PODCAST_FEEDS[FIRST]}
     (dated,) = list(folder.glob("podcasts_2*.json"))
     assert dated.read_bytes() == latest.read_bytes()
-    assert (folder / "podcasts_latest.csv").read_bytes() != PREVIOUS and len(list(folder.glob("podcasts_2*.csv"))) == 1
 
 
 def test_every_feed_is_asked_over_tls() -> None:
@@ -306,8 +301,8 @@ def test_a_feed_that_cannot_be_read_keeps_its_episodes_of_the_previous_file(monk
     """T-413: a feed whose request fails on every attempt left its episodes out of the file until it answered again, and the run ended well.
     They are kept now, as the previous file holds them; the episodes of the feeds that answered are what they answered, each once.
 
-    The file goes by feed, as every run. The dated copy and the latest file are the same bytes, and the CSV copies hold the kept
-    episodes too. One warning names the feed and the count; no warning and no error names an address.
+    The file goes by feed, as every run. The dated copy and the latest file are the same bytes. One warning names the feed and the
+    count; no warning and no error names an address.
     """
     previous = _write_previous(root, THE_RUN_BEFORE)
     _answer(monkeypatch, _healthy({etl.PODCAST_FEEDS[FIRST]: requests.ConnectionError}))
@@ -322,9 +317,6 @@ def test_a_feed_that_cannot_be_read_keeps_its_episodes_of_the_previous_file(monk
     assert latest.read_bytes() != previous
     (dated,) = list(latest.parent.glob("podcasts_2*.json"))
     assert dated.read_bytes() == latest.read_bytes()
-    for name in ("podcasts_latest.csv", dated.with_suffix(".csv").name):
-        rows = list(csv.DictReader(io.StringIO(root.joinpath(*FOLDERS, name).read_text(encoding="utf-8"))))
-        assert _titles(rows) == KEPT_TITLES + READ_TITLES, name
     assert _kept_lines(caplog) == [KEPT.format(3, "s", FIRST)]
     assert _lines(caplog, "ERROR") == [f"Error fetching podcast feed {FIRST} after 3 attempts: ConnectionError"]  # the line that says the feed failed, as it was
     _no_address(caplog)
@@ -362,8 +354,6 @@ def test_a_run_that_reads_nothing_fails_and_the_previous_files_stay_however_much
     from: they are not written as a run of their own. The run ends with an error, the previous files stay as they were, there is no dated
     copy, and no line says that episodes were kept."""
     previous_json = _write_previous(root, THE_RUN_BEFORE)
-    previous_csv = b'title,url,source\r\n"an episode of yesterday",x,y\r\n'
-    root.joinpath(*FOLDERS, "podcasts_latest.csv").write_bytes(previous_csv)
     _answer(monkeypatch, dict.fromkeys(etl.PODCAST_FEEDS.values(), requests.ConnectionError if broken == "raises" else _rss()))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
@@ -371,8 +361,8 @@ def test_a_run_that_reads_nothing_fails_and_the_previous_files_stay_however_much
         etl.main()
 
     folder = root.joinpath(*FOLDERS)
-    assert (folder / "podcasts_latest.json").read_bytes() == previous_json and (folder / "podcasts_latest.csv").read_bytes() == previous_csv
-    assert sorted(path.name for path in folder.iterdir()) == ["podcasts_latest.csv", "podcasts_latest.json"]
+    assert (folder / "podcasts_latest.json").read_bytes() == previous_json
+    assert sorted(path.name for path in folder.iterdir()) == ["podcasts_latest.json"]
     assert _kept_lines(caplog) == []
 
 

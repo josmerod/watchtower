@@ -2,7 +2,7 @@
 
 Medium publishes an RSS feed per tag with the ten latest stories carrying it.
 This module reads the feeds of two general tags, ``technology`` and
-``programming``, and saves what they hold to JSON and CSV files, as
+``programming``, and saves what they hold to a JSON file, as
 ``news_get_genai_medium.py`` does for the generative-AI tags. No key, no login:
 the feeds are public.
 
@@ -23,7 +23,6 @@ Usage:
 
 Output:
     - data/medium_general/medium_general.json  (read by the dashboard)
-    - data/medium_general/medium_general.csv
 """
 
 import os
@@ -246,7 +245,7 @@ def process_medium_articles(articles: list[dict[str, Any]], *, now: datetime | N
 
 
 def save_medium_articles(articles: list[dict[str, Any]]) -> str:
-    """Save processed articles to ``data/medium_general/medium_general.json`` and the CSV next to it.
+    """Save processed articles to ``data/medium_general/medium_general.json``.
 
     Returns:
         The path of the JSON file.
@@ -261,11 +260,6 @@ def save_medium_articles(articles: list[dict[str, Any]]) -> str:
     output_file = os.path.join(output_dir, "medium_general.json")
     write_json_whole(output_file, articles)
     logger.info(f"Saved {len(articles)} Medium articles to {output_file}")
-
-    # Also save as CSV for easier viewing
-    import pandas as pd
-
-    pd.DataFrame(articles).to_csv(os.path.join(output_dir, "medium_general.csv"), index=False, encoding="utf-8")
     return output_file
 
 

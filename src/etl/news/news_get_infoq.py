@@ -17,7 +17,6 @@ Usage:
 
 Output:
     - JSON file: data/infoq/infoq_news.json
-    - CSV file: data/infoq/infoq_news.csv
 """
 
 import os
@@ -133,13 +132,7 @@ def main():
         output_file = os.path.join(output_dir, "infoq_news.json")
         write_json_whole(output_file, articles)
         logger.info(f"Saved {len(articles)} articles to {output_file}")
-
-        csv_file = os.path.join(output_dir, "infoq_news.csv")
-        import pandas as pd
-
-        pd.DataFrame(articles).to_csv(csv_file, index=False)
-        logger.info(f"Saved CSV data to {csv_file}")
-    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save) incl. pandas save
+    except Exception as e:  # broad by design: whole-pipeline wrapper (network fetch + parse + save)
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"Error in InfoQ ETL process: {type(e).__name__}")
         raise

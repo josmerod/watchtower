@@ -140,7 +140,6 @@ def test_a_feed_with_one_entry_is_saved_as_before(root: Path, monkeypatch: pytes
     assert saved[0]["categories"] == ["legal"]
     dated = list((root / "data" / "news").glob("lobsters_2*.json"))
     assert len(dated) == 1 and json.loads(dated[0].read_text(encoding="utf-8")) == saved
-    assert (root / "data" / "news" / "lobsters_latest.csv").is_file()
 
 
 # --- The error of the parser is said as T-410 says an error, never as it is (T-465) ---

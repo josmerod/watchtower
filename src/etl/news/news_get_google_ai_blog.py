@@ -2,7 +2,7 @@
 
 Fetches AI research and product updates from the feed of the Google AI Blog.
 
-Outputs canonical latest JSON and CSV files under data/news/.
+Outputs canonical latest JSON files under data/news/.
 
 The feed is asked for with ``requests`` and handed to ``feedparser`` as bytes
 (T-374). Until then ``feedparser.parse`` made the request itself, and it raises
@@ -180,33 +180,12 @@ def save_google_ai_blog(entries: list[dict[str, Any]]) -> None:
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_file = os.path.join(output_dir, f"google_ai_blog_{ts}.json")
-    csv_file = os.path.join(output_dir, f"google_ai_blog_{ts}.csv")
     latest_json = os.path.join(output_dir, "google_ai_blog_latest.json")
-    latest_csv = os.path.join(output_dir, "google_ai_blog_latest.csv")
 
     write_json_whole(json_file, entries)
     write_json_whole(latest_json, entries)
 
-    # Save CSV (flatten lists)
-    if entries:
-        import csv
-
-        flat_entries: list[dict[str, Any]] = []
-        for e in entries:
-            row = e.copy()
-            for field in ("categories",):
-                if isinstance(row.get(field), list):
-                    row[field] = ", ".join(row[field])
-            flat_entries.append(row)
-
-        fieldnames = list(flat_entries[0].keys())
-        for path in (csv_file, latest_csv):
-            with open(path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(flat_entries)
-
-    logger.info(f"Saved Google AI Blog to {json_file} and {csv_file}; latest updated")
+    logger.info(f"Saved Google AI Blog to {json_file}; latest updated")
 
 
 def main():

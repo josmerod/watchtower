@@ -1,4 +1,3 @@
-import csv
 import json
 import os
 import time
@@ -205,7 +204,7 @@ def process_articles(articles: list[NewsArticleModel]) -> list[dict[str, Any]]:
         # The outlet of the article, which the answer of the API names for each entry (T-407): what the News tab's source column shows
         article_dict["source"] = article_dict.get("source_name") or "NewsAPI.org"
         article_dict["fetched_at"] = current_time_iso
-        # Ensure tags are simple list of strings for easier CSV/JSON handling if they exist
+        # Ensure tags are simple list of strings for easier JSON handling if they exist
         if "tags" in article_dict and isinstance(article_dict["tags"], list):
             article_dict["tags"] = [str(tag) for tag in article_dict["tags"]]
         processed_data.append(article_dict)
@@ -218,9 +217,7 @@ def save_data(data: list[dict[str, Any]], output_dir: str, source_name: str = "n
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     json_file_path = os.path.join(output_dir, f"{source_name}_{timestamp}.json")
-    csv_file_path = os.path.join(output_dir, f"{source_name}_{timestamp}.csv")
     latest_json_path = os.path.join(output_dir, f"{source_name}_latest.json")
-    latest_csv_path = os.path.join(output_dir, f"{source_name}_latest.csv")
 
     logger.info(f"Saving data to {output_dir} with source name {source_name}")
 
@@ -232,53 +229,17 @@ def save_data(data: list[dict[str, Any]], output_dir: str, source_name: str = "n
         write_json_whole(latest_json_path, data)
         logger.info(f"Successfully saved latest JSON data to {latest_json_path}")
 
-        # Save CSV files
-        if data:
-            # Prepare data for CSV (e.g. flatten lists)
-            csv_data = []
-            for item in data:
-                csv_item = item.copy()
-                for key, value in csv_item.items():
-                    if isinstance(value, list):
-                        csv_item[key] = ", ".join(map(str, value))  # Simple list to string
-                    elif isinstance(value, dict):
-                        # For simplicity, convert dicts to JSON strings for CSV
-                        csv_item[key] = json.dumps(value)
-                csv_data.append(csv_item)
-
-            if csv_data:  # Ensure there's data to write
-                fieldnames = csv_data[0].keys()
-                # Save main CSV file
-                with open(csv_file_path, "w", newline="", encoding="utf-8") as f:
-                    writer = csv.DictWriter(f, fieldnames=fieldnames)
-                    writer.writeheader()
-                    writer.writerows(csv_data)
-                logger.info(f"Successfully saved CSV data to {csv_file_path}")
-
-                # Save latest CSV file
-                with open(latest_csv_path, "w", newline="", encoding="utf-8") as f:
-                    writer = csv.DictWriter(f, fieldnames=fieldnames)
-                    writer.writeheader()
-                    writer.writerows(csv_data)
-                logger.info(f"Successfully saved latest CSV data to {latest_csv_path}")
-            else:
-                logger.info("No data to write to CSV after processing for CSV.")
-        else:
-            logger.info("No data provided to save_data function.")
-
     except OSError as e:
         # The type of the error alone: its message may quote an address (T-397).
         logger.error(f"IOError saving data: {type(e).__name__}")
-    except Exception as e:  # broad by design: save fallback after OSError (mixed csv/json/pandas ops)
+    except Exception as e:  # broad by design: save fallback after OSError (json serialization)
         logger.error(f"Unexpected error saving data: {type(e).__name__}")
         # Consider re-raising critical errors if needed, or handle more gracefully
         # For now, we log and continue, but for critical save operations, re-raising might be better.
 
     return {
         "json_file": (json_file_path if "json_file_path" in locals() else None),  # Ensure paths are defined
-        "csv_file": csv_file_path if "csv_file_path" in locals() else None,
         "latest_json": latest_json_path if "latest_json_path" in locals() else None,
-        "latest_csv": latest_csv_path if "latest_csv_path" in locals() else None,
     }
 
 

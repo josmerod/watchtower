@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 import feedparser
-import pandas as pd
 import pytest
 import requests
 
@@ -382,19 +381,16 @@ def test_a_second_feed_that_is_refused_fails_the_whole_fetch(monkeypatch: pytest
 # --- A whole run ---
 
 
-def test_script_exits_with_0_and_writes_json_and_csv(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):
+def test_script_exits_with_0_and_writes_json(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):
     _serve(monkeypatch, _Response(_technology()), _Response(_programming()))
 
     assert _run_as_script(medium) == 0
     assert no_waits == [1.0]
 
     folder = isolated_output / "data" / "medium_general"
-    assert sorted(path.name for path in folder.iterdir()) == ["medium_general.csv", "medium_general.json"]
+    assert sorted(path.name for path in folder.iterdir()) == ["medium_general.json"]
     articles = json.loads((folder / "medium_general.json").read_text(encoding="utf-8"))
     assert [(article["title"], article["metadata"]["author"], article["published_at"], article["metadata"]["feed_source"]) for article in articles] == STORIES
-    frame = pd.read_csv(folder / "medium_general.csv", encoding="utf-8")
-    assert list(frame.columns) == ["title", "url", "source", "published_at", "summary", "metadata"]
-    assert frame["title"].tolist() == TITLES  # the curly apostrophe survives the CSV
 
 
 def test_script_exits_with_1_and_writes_nothing_when_a_feed_is_not_a_feed(monkeypatch: pytest.MonkeyPatch, no_waits: list[float], isolated_output: Path):
