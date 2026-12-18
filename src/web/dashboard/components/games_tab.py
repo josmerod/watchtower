@@ -18,6 +18,7 @@ from src.repositories import BaseRepository
 from src.utils.datetime_utils import in_utc
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text  # the text of a data file, through the cache of the process (T-180)
+from src.web.dashboard.components.shared.loading import loading_zone
 
 # Import shared utilities
 from src.web.dashboard.utils import DROPDOWN_LABELS, cell, file_exists, get_data_path, parse_date_universal
@@ -908,7 +909,10 @@ def _tracker_id(key: str) -> str:
 
 
 def render_tracker_sub_tab(key: str) -> list:
-    """The shell of a tracker subtab: its filters and an empty container its controller fills."""
+    """The shell of a tracker subtab: its filters and an empty container its controller fills.
+
+    The container carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows while its controller reads the files.
+    """
     tracker = GAME_TRACKERS[key]
     ident = _tracker_id(key)
     filters = [
@@ -941,7 +945,7 @@ def render_tracker_sub_tab(key: str) -> list:
         )
     return [
         dbc.Row(filters, className="mt-3 mb-3"),
-        html.Div(id=f"{ident}-content", children=html.P("Cargando…", className="text-muted mt-3 mb-0")),
+        loading_zone(html.Div(id=f"{ident}-content"), pinned=True),
         # Set by the controller: it tells a later visit that the table on screen is the one the filters ask for
         dcc.Store(id=f"{ident}-rendered", data=False),
     ]

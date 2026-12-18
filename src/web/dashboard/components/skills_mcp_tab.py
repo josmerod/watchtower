@@ -35,6 +35,7 @@ from src.utils.logging import get_logger
 from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import TTLDataCache, read_text
+from src.web.dashboard.components.shared.loading import loading_zone
 from src.web.dashboard.components.shared.table import render_items_table, title_cell
 from src.web.dashboard.search_utils import create_search_input, filter_content, highlight_segments
 from src.web.dashboard.utils import clicked_prop
@@ -64,7 +65,6 @@ MAX_ITEMS_PER_TAB = 50  # rows per page: the rest is reached with Anterior / Sig
 SEARCHABLE_FIELDS = ["title", "description", "author", "platform", "repository", "skill", "skill_id", "qualified_name", "registry_name", "language", "topics", "category", "npm_package", "vendor"]
 SEARCH_DEBOUNCE_MS = 400  # the search runs on the server: wait for a pause in typing
 TABS_ID = "skills-mcp-source-tabs"
-LOADING = "Cargando…"
 RESULTS_STYLE = {"maxHeight": "860px", "overflowY": "auto", "paddingRight": "15px"}
 EMPTY = "—"
 DESCRIPTION_MAX_CHARS = 180
@@ -583,6 +583,8 @@ def _shell(source: dict[str, Any]) -> html.Div:
 
     Every id the controller takes is here from the start, and it stays: only the results container is emptied when
     the subtab is left (T-250). The activate store is the exception: it lives in ``_activate_stores``, outside the bar.
+    The results container carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows while the
+    controller builds a page.
     """
     search_id = _search_id(source["source"])
     buttons = _ranking_buttons(source)
@@ -599,7 +601,7 @@ def _shell(source: dict[str, Any]) -> html.Div:
         [
             dbc.Row(toolbar, className="mb-3 align-items-center"),
             html.Div(_pager(search_id, 1, 0, 0, 0), id=f"{search_id}-pager"),
-            html.Div(LOADING, id=f"{search_id}-results", style=RESULTS_STYLE),
+            loading_zone(html.Div(id=f"{search_id}-results", style=RESULTS_STYLE), pinned=True),
             *stores,
         ],
         className="p-3",

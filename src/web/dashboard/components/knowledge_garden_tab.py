@@ -26,6 +26,7 @@ from src.utils.logging import get_logger
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.shared.cache import TTLDataCache
 from src.web.dashboard.components.shared.health import source_health_dots
+from src.web.dashboard.components.shared.loading import loading_zone
 from src.web.dashboard.components.shared.table import (
     create_refresh_button,
     paginate,
@@ -702,7 +703,10 @@ def create_knowledge_source_tab_content(source_keys, combined_name=None):
     opened: building all of them up front sent ~600 KiB of layout and took
     half a second for the one subtab in view (T-136). Everything the
     controller takes as an input is rendered here, because Dash refuses to
-    fire a callback whose input is not in the page.
+    fire a callback whose input is not in the page. The results container
+    carries the spinner of ``loading_zone`` (T-521), pinned to the window: it
+    shows while the controller builds the table, and the line of the pager stays
+    empty until then.
     """
     if isinstance(source_keys, str):
         source_keys = [source_keys]
@@ -747,11 +751,14 @@ def create_knowledge_source_tab_content(source_keys, combined_name=None):
                     ),
                 ],  # no bottom margin: the search box brings its own, and the pagination bar follows
             ),
-            pagination_controls("kg", page=0, total_pages=0, showing=0, total=0, id_prefix=tab_search_id, info_id=f"{tab_search_id}-page-info", label="Cargando…"),
-            html.Div(
-                [_pending_dates(source_keys), html.Div("Cargando…", className="text-muted small")],
-                id=f"{tab_search_id}-results",
-                style={"maxHeight": "860px", "overflowY": "auto", "paddingRight": "15px"},
+            pagination_controls("kg", page=0, total_pages=0, showing=0, total=0, id_prefix=tab_search_id, info_id=f"{tab_search_id}-page-info", label=""),
+            loading_zone(
+                html.Div(
+                    _pending_dates(source_keys),
+                    id=f"{tab_search_id}-results",
+                    style={"maxHeight": "860px", "overflowY": "auto", "paddingRight": "15px"},
+                ),
+                pinned=True,
             ),
             dcc.Store(id=f"{tab_search_id}-page"),  # empty until the table is first built
             dcc.Store(id=f"{tab_search_id}-view", data="list"),

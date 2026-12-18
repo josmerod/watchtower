@@ -331,7 +331,7 @@ def test_the_table_is_not_built_until_the_subtab_is_opened(app):
     (results,) = [item for item in _components(_json(app.layout)) if item["props"].get("id") == f"{SEARCH}-results"]
 
     assert _rows(results) == []
-    assert _text(results) == "Cargando…"
+    assert _text(results) == ""  # empty until its controller fills it: the spinner of the zone says the rest (T-521)
     # The counter of new items reads the first sightings, not the snapshot: the snapshot changes every cycle.
     (pending,) = _with(results, "data-kg-dates")
     assert pending["props"]["data-kg-dates"].split(",") == POPULAR_DATES

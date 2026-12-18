@@ -218,7 +218,7 @@ def test_the_layout_holds_a_shell_per_source_and_neither_record_nor_table(root):
         assert _by_id(layout, f"{search_id}-data") == []  # the whole file no longer travels with the layout
         assert _by_id(layout, f"{search_id}-page")[0].data is None  # empty until the page is first built
         assert _by_id(layout, f"{search_id}-activate")[0].data == 0
-        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == "Cargando…"
+        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == ""  # empty until its controller fills it: the spinner of the zone says the rest (T-521)
     assert _by_id(layout, SID_COURSES) == []  # no file yet, so no subtab
 
 

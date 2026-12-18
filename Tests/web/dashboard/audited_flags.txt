@@ -1,5 +1,6 @@
 # The `!important` flags the audit of T-331 left on 2026-12-03, less what T-351 took out the same day and
-# T-354 the day after, as Tests/web/dashboard/test_important_flags.py reads them: comments not counted, a flag
+# T-354 the day after, and the seven of the three rules of a loading marker nothing produced, which T-521 took
+# out with the rules, as Tests/web/dashboard/test_important_flags.py reads them: comments not counted, a flag
 # spaced or cased. "sheet  number" pins how many a sheet carries; "sheet  [@media ...]selector list{property}"
 # pins each declaration that carries one, one line per flag, in the order of the sheet. A new flag fails until
 # the audit shows it does nothing and its line is added here; one removed drops its line here; a new sheet
@@ -9,7 +10,7 @@ css/mobile_responsive.css 30
 css/shortcuts.css 0
 css/valencia_events.css 30
 css/videos.css 12
-style.css 141
+style.css 134
 zz_visual_refresh.css 154
 
 css/icons.css #react-entry-point .wt-icon{background-color}
@@ -89,7 +90,6 @@ css/videos.css html body #videos-state-toolbar .btn.wt-video-toggle:focus-visibl
 css/videos.css html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice{background}
 css/videos.css html body #videos-state-toolbar #wt-video-empty-notice.wt-video-empty-notice{background-color}
 
-style.css div[data-dash-is-loading], .dash-loading{background-color}
 style.css h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6{font-weight}
 style.css .nav-tabs .nav-item .nav-link:hover{background-color}
 style.css .nav-tabs .nav-item .nav-link:hover{border-color}
@@ -210,10 +210,6 @@ style.css .card-body h4{font-weight}
 style.css .card-body h4{text-shadow}
 style.css .table tbody tr:hover{transform}
 style.css .table tbody tr:hover{box-shadow}
-style.css .dash-loading{background}
-style.css .dash-loading{border-radius}
-style.css .dash-loading{border}
-style.css .dash-loading{animation}
 style.css .fas, .fab, .far{text-shadow}
 style.css .fas, .fab, .far{transition}
 style.css .fas:hover, .fab:hover, .far:hover{transform}
@@ -224,8 +220,6 @@ style.css .form-control:focus, .form-select:focus{background-color}
 style.css .alert::before{left}
 style.css .alert::before{animation}
 style.css .row{margin-bottom}
-style.css div[data-dash-is-loading="true"]{background-color}
-style.css div[data-dash-is-loading="true"]{color}
 style.css .tab-content{background-color}
 style.css .tab-content{color}
 style.css .content, .tab-pane{background-color}

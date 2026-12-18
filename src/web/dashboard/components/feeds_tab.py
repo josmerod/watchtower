@@ -30,6 +30,7 @@ from src.web.dashboard.components import knowledge_garden_tab as garden
 from src.web.dashboard.components import saved_items
 from src.web.dashboard.components.news_tab import stale_source_alerts, stale_source_notes, subtab_csv
 from src.web.dashboard.components.shared.cache import TTLDataCache
+from src.web.dashboard.components.shared.loading import loading_zone
 from src.web.dashboard.components.shared.table import paginate, render_items_table, title_cell
 from src.web.dashboard.search_utils import create_search_input, filter_content
 from src.web.dashboard.source_names import source_name
@@ -55,7 +56,6 @@ MAX_ITEMS_PER_TAB = 50  # rows per page: the rest is reached with Anterior / Sig
 SEARCHABLE_FIELDS = ["title", "name", "full_name", "summary", "description", "source", "source_display_name"]
 FEEDS_SEARCH_DEBOUNCE_MS = 400  # the search runs on the server: wait for a pause in typing
 TABS_ID = "feeds-source-tabs-main"
-LOADING = "Cargando…"
 RESULTS_STYLE = {"maxHeight": "860px", "overflowY": "auto", "paddingRight": "15px"}
 GLOBAL_RESULTS_CAP = 200
 
@@ -268,7 +268,8 @@ def _shell(tab_def: dict[str, str]) -> html.Div:
     """What a subtab holds until it is opened: its search box, its export button, its pager and an empty results container.
 
     Every id the controller takes is here from the start. The activate store is the exception: it lives in
-    ``_activate_stores``, with those of the subtabs that are not in view.
+    ``_activate_stores``, with those of the subtabs that are not in view. The results container carries the spinner
+    of ``loading_zone`` (T-521), pinned to the window: it shows while the controller builds a page.
     """
     key = tab_def["keys"]
     search_id = _search_id(key)
@@ -285,7 +286,7 @@ def _shell(tab_def: dict[str, str]) -> html.Div:
                 className="mb-3 align-items-center",
             ),
             html.Div(_pager(search_id, 1, 0, 0, 0), id=f"{search_id}-pager"),
-            html.Div(LOADING, id=f"{search_id}-results", style=RESULTS_STYLE),
+            loading_zone(html.Div(id=f"{search_id}-results", style=RESULTS_STYLE), pinned=True),
             dcc.Store(id=f"{search_id}-page", data=None),  # empty until the page is first built
         ],
         className="p-3",

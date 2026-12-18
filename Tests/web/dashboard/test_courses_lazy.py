@@ -284,7 +284,7 @@ def test_the_layout_holds_shells_and_activation_stores_but_no_table(monkeypatch)
     assert not [node for node in _walk(layout) if isinstance(node, dbc.Table)]
     containers = [f"{prefix}-table-container" for prefix in ("coursera", "udemy", "linkedin-learning", "aws-skills", "gcp-skills")] + [CERTS_TABLE, APPLIED_TABLE, f"{GLOBAL}-results"]
     for container_id in containers:
-        assert _texts(_by_id(layout, container_id)[0].children) == ["Cargando…"], container_id
+        assert _by_id(layout, container_id)[0].children is None, container_id  # empty until its controller fills it: the spinner of the zone says the rest (T-521)
 
     stores = {node.id: node for node in _walk(layout) if isinstance(node, dcc.Store)}
     prefixes = [prefix for _, prefix in courses_tab.COURSES_SUBTABS]

@@ -69,6 +69,11 @@ reach no element at any width, 121 that a rival would beat in a forced state, 15
 element, 29 on an element a library builds at run time, 4 that could not be measured, 2 whose change no declaration
 explains and those 2 of Videos.
 
+Seven went with T-521, the loading state of a zone: the three rules of `style.css` that painted a zone while a
+callback rewrote it — `div[data-dash-is-loading]`, `.dash-loading` — answered a mark that only a `dcc.Loading` sets, and
+the dashboard had none. They went with the rules; the spinner that task draws in `zz_visual_refresh.css` carries no
+flag. `style.css` 141 → 134, 361 stay.
+
 These tests pin, in `audited_flags.txt` next to this module, the count of every sheet and each declaration that carries a flag: a new flag fails until the audit shows it does nothing and its line is added, a flag removed drops its line, and a new sheet fails the moment it ships one.
 """
 

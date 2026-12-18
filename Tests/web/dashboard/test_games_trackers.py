@@ -266,7 +266,7 @@ def test_the_bar_opens_on_deals_and_ends_with_three_shells(root, monkeypatch) ->
     assert [tab.tab_id for tab in bar.children] == EXISTING_TABS + list(TRACKER_TABS.values())
     assert [tab.label for tab in bar.children][len(EXISTING_TABS) :] == ["Nintendo eShop JP", "Tiendas de claves", "Tarjetas regalo"]
     for key in TRACKER_TABS:
-        assert _shown(_by_id(layout, f"{_ident(key)}-content")[0]) == ["Cargando…"]  # its controller has not run yet
+        assert _shown(_by_id(layout, f"{_ident(key)}-content")[0]) == []  # its controller has not run yet; the spinner of the zone says it (T-521)
         discount_filter = _by_id(layout, f"{_ident(key)}-min-discount")[0]
         assert [option["value"] for option in discount_filter.options] == [0, 10, 25, 50, 70, 75, 90]
         assert [option["label"] for option in discount_filter.options] == ["Cualquier descuento"] + [f"{percent} % de descuento o más" for percent in (10, 25, 50, 70, 75, 90)]

@@ -799,3 +799,55 @@ select:focus,
 div:has(> #error-details-card[style*="display: none"]) #metrics-table-container .dash-cell.cell--selected {
     background-color: var(--wt-cell-closed) !important;
 }
+
+/* T-521: the loading state. ``loading_zone()`` (components/shared/loading.py) wraps a zone that a callback redraws — the content of
+   the tab, the results container of a subtab — in a dcc.Loading whose two wrappers carry ``wt-loading`` and whose spinner is
+   ``.wt-spinner``, drawn here in place of the one Dash brings. The zone keeps what it holds, under the spinner, and its colour: the
+   three rules of style.css that painted a zone while a callback rewrote it went with the same task, and nothing of the sheets
+   matches ``data-dash-is-loading`` now. A zone that holds nothing yet keeps this height, so the spinner has a place.
+   ``top`` in vh: Dash centres its spinner in the zone, which on a long tab is far below the screen. This one sits at the top of the
+   zone and, when the page is scrolled past that, stays at 30 % of the window's height while the zone is in view. The disc is a
+   surface with the shadow of a card: the ring reads over any rows. The cover takes no click: what lies under the spinner stays
+   usable, in the tab before as in the results of a subtab before. No flag: nothing of the other sheets matches either class. */
+.wt-loading {
+    min-height: 6rem;
+}
+
+.wt-loading > div:has(> .wt-spinner) {
+    pointer-events: none;
+}
+
+.wt-spinner {
+    position: sticky;
+    top: 30vh;
+    align-self: flex-start;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-top: 1.25rem;
+    border: 3px solid var(--wt-border);
+    border-top-color: var(--wt-accent);
+    border-radius: 50%;
+    background-color: var(--wt-surface-raised);
+    box-shadow: var(--wt-shadow);
+    animation: wt-spin 0.8s linear infinite;
+}
+
+/* The results of a subtab begin under its search box and its pager: with the page at its top, from 670 to 908 px down a 768 px
+   window, and lower on a phone (measured), so their spinner would sit at the bottom edge or under it. Theirs
+   (``loading_zone(…, pinned=True)``) is pinned to the window instead, centred 5rem above its bottom edge: a point that lies in the
+   content of each of the six tabs from the top of the page to its end, at every scroll. No ancestor of a pane transforms, filters
+   or contains its children, which would take the pin from the window. */
+.wt-loading-pinned .wt-spinner {
+    position: fixed;
+    top: auto;
+    right: 0;
+    bottom: 5rem;
+    left: 0;
+    margin: 0 auto;
+}
+
+@keyframes wt-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}

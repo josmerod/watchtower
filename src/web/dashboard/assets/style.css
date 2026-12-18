@@ -124,12 +124,6 @@ body {
     color: #CDD6F4;
 }
 
-/* Force dark theme on all Dash components */
-div[data-dash-is-loading], .dash-loading {
-    background-color: #1E1E2E !important;
-    color: #CDD6F4;
-}
-
 h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
     color: #A37FFF; /* Purple headers matching main app */
     font-weight: 600 !important;
@@ -843,20 +837,6 @@ a:hover, .btn-link:hover {
     border: 1px solid rgba(163, 127, 255, 0.2);
 }
 
-/* Loading State Improvements */
-.dash-loading {
-    background: linear-gradient(135deg, #2D2B55, #3C3970) !important;
-    border-radius: 12px !important;
-    border: 2px solid #A37FFF !important;
-    animation: pulse 2s infinite !important;
-}
-
-@keyframes pulse {
-    0% { border-color: #A37FFF; }
-    50% { border-color: #B792FF; }
-    100% { border-color: #A37FFF; }
-}
-
 /* Enhanced Icon Styling */
 .fas, .fab, .far {
     text-shadow: 0 2px 4px rgba(163, 127, 255, 0.3) !important;
@@ -998,12 +978,6 @@ h1::after, .h1::after {
         padding: 4px 8px;
         font-size: 0.75rem;
     }
-}
-
-/* NUCLEAR OPTION: Force dark theme on everything */
-div[data-dash-is-loading="true"] {
-    background-color: #1E1E2E !important;
-    color: #CDD6F4 !important;
 }
 
 /* Force dark theme on tab content */

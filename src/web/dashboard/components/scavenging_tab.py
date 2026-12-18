@@ -46,6 +46,7 @@ from src.services.data_loader import (
 )
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.cache import read_text
+from src.web.dashboard.components.shared.loading import loading_zone
 from src.web.dashboard.components.shared.table import (
     pagination_controls,
     render_items_table,
@@ -349,7 +350,6 @@ MAX_ITEMS_PER_TAB = 100  # rows per page: the rest is reached with Prev / Next
 SEARCHABLE_FIELDS = ["title", "summary", "source", "seller", "deal_type", "category"]
 SCAVENGING_SEARCH_DEBOUNCE_MS = 400  # the search runs on the server now: wait for a pause in typing
 TABS_ID = "scavenging-main-tabs"
-LOADING = "Cargando…"
 RESULTS_STYLE = {"maxHeight": "800px", "overflowY": "auto"}
 
 
@@ -480,7 +480,8 @@ def _shell(source: dict[str, Any]) -> html.Div:
 
     Every id the controller takes is here from the start, and the pager keeps its two buttons even where they will
     not be shown: Dash never runs a callback whose Input is not in the page. The activate store is the exception:
-    it lives in ``_activate_stores``, with those of the sources that have no subtab yet.
+    it lives in ``_activate_stores``, with those of the sources that have no subtab yet. The results container
+    carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows while the controller builds a page.
     """
     search_id = _search_id(source["key"])
     return html.Div(
@@ -493,7 +494,7 @@ def _shell(source: dict[str, Any]) -> html.Div:
                 className="mb-3 mt-3",
             ),
             html.Div(_pager(search_id, 1, 0), id=f"{search_id}-pager"),
-            html.Div(LOADING, id=f"{search_id}-results", style=RESULTS_STYLE),
+            loading_zone(html.Div(id=f"{search_id}-results", style=RESULTS_STYLE), pinned=True),
             dcc.Store(id=f"{search_id}-page", data=None),  # empty until the page is first built
         ],
         className="p-3",
