@@ -7,6 +7,10 @@ and nothing said the source was dead until its file was a day old.
 Now the run fails only when no community could be read: with nothing to save it ends with a ``RuntimeError``. One failed
 community is still only logged, and the other is saved, as before.
 
+Since T-519 a community that gives nothing, because its request failed or because it answered with no post, keeps in the file
+the posts it had in the previous one, sorted in by their date: until then they went out of it until the community answered
+again, and an answer with no post left not even a line.
+
 The tests never touch the network (``requests.get`` is faked) and never read or write a real ``data/``: the project root is
 ``tmp_path``.
 """
@@ -27,6 +31,7 @@ import requests
 import tenacity
 
 from src.etl.news import news_get_lemmy as etl
+from src.exceptions.etl import ETLError
 from src.utils import datetime_utils
 from Tests.etl.clocks import madrid_clock, utc_clock
 
@@ -244,3 +249,175 @@ def test_the_line_of_a_feed_that_is_not_well_formed_keeps_what_the_parser_said_o
 
     assert written.startswith(f"Feed parse warning for the Lemmy {community} feed: SAXParseException: ")
     assert "example.invalid" not in caplog.text
+
+
+# ---- T-519: the posts of a community that gave nothing stay in the file, whether it could not be read or answered with no post ----
+
+QUIET, ANSWERING = etl.FEEDS  # the community that gives nothing in these runs, and the one that answers
+FOLDER = Path("data") / "news"
+DAY = "2026-12-05T10:00:00+00:00"  # the date of the post the answering community answers with
+NEWER_DAY, OLDER_DAY = "2026-12-05T12:00:00+00:00", "2026-11-01T10:00:00+00:00"  # a kept post newer than it, and an older one
+DOWN = requests.ConnectionError("the wire was cut")
+GIVES_NOTHING = [(DOWN, "the feed could not be read in this run"), (EMPTY_FEED, "the feed gave no entry in this run")]  # the two ways a community gives nothing, and the words that end its warning
+KEPT_TITLES = ["Kept, newer than the post of the run", "Kept, older", "Kept, without a date"]
+
+
+def _post(community: str, title: str, published: str, number: int = 1) -> dict[str, object]:
+    """A post as the module writes it (``test_a_feed_with_one_entry_in_every_community_is_saved_as_before`` pins the shape)."""
+    link = f"https://example.test/{community}/{number}"
+    return {"source": "lemmy", "source_category": "self_hosting", "community": community, "title": title, "link": link, "published": published, "summary": "A summary", "author": "", "guid": link, "fetched_at": "2026-12-05T18:06:00+00:00", "platform": "lemmy.world", "content_type": "forum_post", "language": "en", "region": "global"}
+
+
+# What a run before left where both communities answered: three posts of the quiet community (one newer than the post of the runs here, an older one,
+# one without a date) and a post of the other.
+EVERY_COMMUNITY = [_post(QUIET, "Kept, newer than the post of the run", NEWER_DAY), _post(ANSWERING, "Of the run before", OLDER_DAY), _post(QUIET, "Kept, older", OLDER_DAY, 2), _post(QUIET, "Kept, without a date", "", 3)]
+
+
+def _write_previous(root: Path, entries: list[dict[str, object]] | bytes) -> bytes:
+    """The ``latest`` file of the run before. Returns its bytes: a run that fails must leave them as they are."""
+    path = _previous(root)
+    path.write_bytes(entries if isinstance(entries, bytes) else json.dumps(entries, indent=2, ensure_ascii=False).encode("utf-8"))
+    return path.read_bytes()
+
+
+def _lines(caplog: pytest.LogCaptureFixture, level: str, start: str = "") -> list[str]:
+    """The lines of the module's logger at ``level`` that begin with ``start``."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == level and record.getMessage().startswith(start)]
+
+
+@pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING, ids=["cannot be read", "answers with no post"])
+def test_a_community_that_gives_nothing_keeps_its_posts_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, gives: Any, ending: str) -> None:
+    """T-519. Until it, the run wrote the posts of the other community alone, ended well, and the posts of that community were gone from the file until
+    it answered again; an answer with no post left not even a line. They are kept now, as the previous file holds them, sorted in among the posts of
+    the run: the file goes newest first, as every run, and a post without a date sorts last. What the other community answered replaces its own. One
+    warning names the community and the count; no warning and no error names an address."""
+    previous = _write_previous(root, EVERY_COMMUNITY)
+    calls = _answer(monkeypatch, **{ANSWERING: _one_entry(ANSWERING), QUIET: gives})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = _saved(root)
+    assert [entry["title"] for entry in saved] == [*KEPT_TITLES[:1], f"A post of {ANSWERING}", *KEPT_TITLES[1:]]
+    assert [entry for entry in saved if entry["community"] == QUIET] == [entry for entry in EVERY_COMMUNITY if entry["community"] == QUIET]  # as they were, dates and all
+    latest = root / FOLDER / etl.LATEST_FILE
+    assert latest.read_bytes() != previous
+    (dated,) = [path for path in latest.parent.iterdir() if path.name != etl.LATEST_FILE]
+    assert dated.read_bytes() == latest.read_bytes()  # the dated copy of the run holds them too
+    assert _lines(caplog, "WARNING", "Kept ") == [f"Kept 3 entries of {QUIET} from the previous file: {ending}"]
+    assert _lines(caplog, "ERROR") == ([f"Could not fetch the Lemmy {QUIET} feed: ConnectionError"] if gives is DOWN else [])  # the line that says the feed failed, as it was; an answer with no post is no failed request
+    assert calls == list(etl.FEEDS.values())  # each community asked once: the failure is logged inside the fetch, so nothing propagates to retry
+    assert not any("http" in record.getMessage() for record in caplog.records if record.levelname in ("WARNING", "ERROR"))
+
+
+@pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING, ids=["cannot be read", "answers with no post"])
+def test_a_first_run_with_a_community_that_gives_nothing_writes_what_it_read_and_says_it(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, gives: Any, ending: str) -> None:
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says that nothing was kept, why the community
+    gave nothing, and that the previous file held none of its entries (T-438)."""
+    _answer(monkeypatch, **{ANSWERING: _one_entry(ANSWERING), QUIET: gives})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(root)] == [f"A post of {ANSWERING}"]
+    assert _lines(caplog, "WARNING", "Kept ") == [f"Kept nothing of {QUIET} from the previous file: {ending}, and the file held none of its entries"]
+
+
+def test_a_run_where_every_community_answers_writes_what_it_read_and_carries_nothing_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The previous file holds an older post of each community and three more of one: the file of the run is what the communities answered, each post
+    once, in the order of the dates feedparser read itself, and no line speaks of kept posts."""
+    _write_previous(root, EVERY_COMMUNITY)
+    _answer(monkeypatch, **{community: _dated_feed(community, "Sat, 05 Dec 2026 10:00:00 GMT") for community in etl.FEEDS})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = _saved(root)
+    assert [(entry["community"], entry["title"]) for entry in saved] == [(community, title) for title in ("Dated ten", "Dated half past nine") for community in etl.FEEDS]
+    assert _lines(caplog, "WARNING") == []
+
+
+def test_a_kept_post_that_the_other_community_gives_again_is_left_out(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A story cross-posted to both communities is kept once, as in every run: the copy of the run stays, the kept one goes, and the count of the
+    warning is of what stayed. Until T-519 the kept posts were not there to begin with; a kept copy beside the copy of the run would show the story
+    twice."""
+    _write_previous(root, [_post(QUIET, "Kept, cross-posted since", DAY), _post(QUIET, "Kept, only here", OLDER_DAY, 2)])
+    cross_posted = _one_entry(ANSWERING).replace(f"https://example.test/{ANSWERING}/1".encode("ascii"), f"https://example.test/{QUIET}/1".encode("ascii"))
+    _answer(monkeypatch, **{ANSWERING: cross_posted, QUIET: DOWN})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = _saved(root)
+    assert [(entry["community"], entry["title"]) for entry in saved] == [(ANSWERING, f"A post of {ANSWERING}"), (QUIET, "Kept, only here")]
+    assert _lines(caplog, "WARNING", "Kept ") == [f"Kept 1 entry of {QUIET} from the previous file: the feed could not be read in this run; another feed gives again 1 entry of them"]
+
+
+def _many(community: str, count: int) -> bytes:
+    """The feed of ``community`` with ``count`` posts, a minute apart on the day of the run."""
+    items = "".join(
+        f"<item><title>Post {number}</title><link>https://example.test/{community}/{number}</link><guid>https://example.test/{community}/{number}</guid><pubDate>Sat, 05 Dec 2026 10:{number:02d}:00 +0000</pubDate></item>"
+        for number in range(count)
+    )
+    head, _, rest = _one_entry(community).partition(b"<item>")
+    _, _, tail = rest.partition(b"</item>")
+    return head + items.encode("ascii") + tail
+
+
+def test_the_cap_of_the_run_does_not_cut_the_posts_kept_of_a_community_that_gives_nothing(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """``MAX_ITEMS`` caps what a run reads, as before. The posts kept of a community that gives nothing come after the cap, as in Self-Hosted (T-413):
+    the file can pass it while that community is down. It does not grow from run to run: a community that gives nothing adds nothing of its own."""
+    kept_posts = [_post(QUIET, f"Kept, {number}", OLDER_DAY, number) for number in range(1, 16)]
+    _write_previous(root, kept_posts)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    for _ in range(2):
+        _answer(monkeypatch, **{ANSWERING: _many(ANSWERING, etl.MAX_ITEMS_PER_FEED), QUIET: DOWN})
+
+        etl.main()
+
+        saved = _saved(root)
+        assert len(saved) == etl.MAX_ITEMS_PER_FEED + len(kept_posts) > etl.MAX_ITEMS
+        assert [entry["title"] for entry in saved] == [f"Post {number}" for number in reversed(range(etl.MAX_ITEMS_PER_FEED))] + [post["title"] for post in kept_posts]
+        assert [entry for entry in saved if entry["community"] == QUIET] == kept_posts  # as they were, dates and all
+
+
+def test_a_run_where_no_community_gives_a_post_fails_and_the_previous_file_stays(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What was read alone decides whether the run fails. The previous file holds posts of both communities, enough to write a file from: they are not
+    written as a run of their own, and no line says that posts were kept."""
+    previous = _write_previous(root, EVERY_COMMUNITY)
+    _answer(monkeypatch, **dict.fromkeys(etl.FEEDS, EMPTY_FEED))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    assert (root / FOLDER / etl.LATEST_FILE).read_bytes() == previous
+    assert [path.name for path in (root / FOLDER).iterdir()] == [etl.LATEST_FILE]  # no dated copy of a failure
+    assert _lines(caplog, "WARNING", "Kept ") == []
+
+
+DAMAGED = [  # a file of the run before that cannot be read whole, and how the line of the reading says it
+    pytest.param(b'[{"title": "half of a post"', "JSONDecodeError:", id="not-JSON"),  # the file of a write that failed, or of a restore cut short
+    pytest.param(b'{"entries": []}', "ValueError: the file holds no list of entries", id="not-a-list"),  # JSON, and not the shape of the file
+    pytest.param(b'[{"community": "selfhosted", "title": "Kept"}, "a line of text"]', "ValueError: the file holds no list of entries", id="a-record-of-another-kind"),
+]
+
+
+@pytest.mark.parametrize(("previous", "how"), DAMAGED)
+def test_a_previous_file_that_cannot_be_read_whole_ends_the_run_with_error_and_leaves_every_file_as_it_is(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, previous: bytes, how: str) -> None:
+    """T-496. The previous file is read to keep posts from it: one that is there and cannot be read whole ends the run with ``ETLError`` before anything
+    is written. The helper says how in one line at ERROR, the wrapper of the script says the type and raises it, and the file stays as it is."""
+    was = _write_previous(root, previous)
+    _answer(monkeypatch, **{ANSWERING: _one_entry(ANSWERING), QUIET: DOWN})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(ETLError):
+        etl.main()
+
+    said, closed = _lines(caplog, "ERROR")[-2:]
+    assert said.startswith(f"The file of the run before could not be read whole ({how}") and said.endswith("): the run ends here and leaves the file as it is")
+    assert closed == "Lemmy ETL failed: ETLError"  # the type of the error alone
+    assert _lines(caplog, "WARNING", "Kept ") == []  # no community says that nothing was kept: the reading ended first
+    assert (root / FOLDER / etl.LATEST_FILE).read_bytes() == was == previous
+    assert [path.name for path in (root / FOLDER).iterdir()] == [etl.LATEST_FILE]  # nothing written next to it either

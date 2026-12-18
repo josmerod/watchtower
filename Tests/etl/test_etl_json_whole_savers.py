@@ -219,6 +219,7 @@ def _fourchan(root: Path, monkeypatch) -> whole.Saver:
     the base class that makes it, when the ETL is built."""
     etl = whole.etl_without_a_run("src.etl.fourchan.fourchan_generals_etl", "FourChanGeneralsETL", root / "data" / "4chan_generals" / "output")
     etl.name = "4chan_generals"
+    etl._missing = {}  # no board gave nothing in a run: ``load`` keeps nothing of a previous file (T-519)
     etl.output_dir.mkdir(parents=True)
     return whole.saver(etl.load, root / "data" / "4chan_generals", default="str")
 
@@ -446,6 +447,7 @@ def _rss_feeds(root: Path, monkeypatch) -> whole.Saver:
     frozen: the dated copy is named after the time of the run."""
     module = _module("src.etl.rss_feeds.rss_feed_etl")
     etl = whole.etl_without_a_run("src.etl.rss_feeds.rss_feed_etl", "RSSFeedETL", root / "data" / "rss_feeds" / "output")
+    etl._missing = {}  # no feed gave nothing in a run: ``load`` keeps nothing of a previous file (T-519)
     whole.freeze_clock(module, monkeypatch, STAMP)
     return whole.saver(etl.load, root / "data" / "rss_feeds")
 
@@ -522,6 +524,7 @@ def _substack(root: Path, monkeypatch) -> whole.Saver:
     frozen: the dated copy is named after the time of the run."""
     module = _module("src.etl.substack.substack_etl")
     etl = whole.etl_without_a_run("src.etl.substack.substack_etl", "SubstackETL", root / "data" / "substack" / "output")
+    etl._missing = {}  # no newsletter gave nothing in a run: ``load`` keeps nothing of a previous file (T-519)
     whole.freeze_clock(module, monkeypatch, STAMP)
     return whole.saver(etl.load, root / "data" / "substack")
 

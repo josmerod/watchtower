@@ -285,7 +285,7 @@ class TestEtlAlertWiring:
 
     def test_main_computes_matches_and_calls_alert_sync(self, tmp_path, monkeypatch):
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-        monkeypatch.setattr(etl, "fetch_security_feed", lambda: ([_kev("CVE-2026-0500", "n8n")], True))  # the merged entries, and KEV was read
+        monkeypatch.setattr(etl, "fetch_security_feed", lambda missing=None: ([_kev("CVE-2026-0500", "n8n")], True))  # the merged entries, and KEV was read
         calls: list[list[dict]] = []
         monkeypatch.setattr(etl, "sync_stack_cve_rules", lambda matches: calls.append(matches) or {"created": 1, "updated": 0, "unchanged": 0, "resolved": 0})
         etl.main()
@@ -300,7 +300,7 @@ class TestEtlAlertWiring:
         It used to log the failure and end with exit 0, the feeds of the run saved as if nothing were missing.
         """
         monkeypatch.setattr(etl, "get_project_root", lambda: str(tmp_path))
-        monkeypatch.setattr(etl, "fetch_security_feed", lambda: ([_kev("CVE-2026-0501", "jellyfin")], True))
+        monkeypatch.setattr(etl, "fetch_security_feed", lambda missing=None: ([_kev("CVE-2026-0501", "jellyfin")], True))
         envelope = tmp_path / "data" / "security" / "security_latest.json"
         envelope.parent.mkdir(parents=True)
         envelope.write_bytes(b'{"items": [{"title": "yesterday"}]}')

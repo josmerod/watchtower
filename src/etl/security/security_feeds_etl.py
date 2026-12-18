@@ -14,6 +14,14 @@ run where nothing at all could be read ends with an error and saves nothing.
 When the KEV listing is the one that failed, the stack-CVE alert rules are
 left as they are until a run reads it again: not read is not "none matches".
 
+A listing that gives nothing, because it failed or because it answered with no
+item, costs that listing alone (T-519): the file of the run keeps the items it
+had in the previous ``security_latest.json``, as they are there and in its
+place (KEV first), and a warning says how many were kept and which listing it
+was, or that the previous file held none of it. The kept KEV items are crossed
+with the stack like the read ones, so the tab keeps its table and its matches;
+the alert rules are synced only when the KEV listing was read, as before.
+
 Since T-081 the KEV records are also crossed against the self-hosted stack
 (:mod:`src.etl.security.stack_cves`) and the matches mirrored as HIGH alert
 rules (:mod:`src.alerts.rules_store`) — CVEs actively exploited that hit one
@@ -44,6 +52,7 @@ import requests
 from src.alerts import rules_store
 from src.alerts.rules_store import sync_stack_cve_rules
 from src.constants.etl import SCRAPER_DEFAULT_USER_AGENT
+from src.etl.news._feed import each_feed_in_its_place, kept_of_missing_feeds
 from src.etl.security.stack_cves import match_stack_to_kev, total_stack_matches
 from src.exceptions.base import error_text
 from src.utils.datetime_utils import zone_name_as_offset
@@ -62,6 +71,10 @@ RSS_FEEDS: list[dict[str, str]] = [
     {"url": "https://krebsonsecurity.com/feed/", "source": "krebs", "platform": "krebsonsecurity"},
 ]
 KEV_ITEMS_KEPT = 60
+LATEST_FILE = "security_latest.json"
+# How the warning of a listing that gave nothing ends, by the way it gave nothing (T-519).
+COULD_NOT_BE_READ = "the listing could not be read in this run"
+GAVE_NO_ITEM = "the listing gave no item in this run"
 
 
 @with_retry
@@ -185,20 +198,56 @@ def _read_listing(source: str, listing: Callable[[], list[dict[str, Any]]]) -> l
         return None
 
 
-def fetch_security_feed() -> tuple[list[dict[str, Any]], bool]:
+def fetch_security_feed(missing: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
     """Fetch every security source and merge into one feed (KEV first).
 
     A listing that fails is logged and skipped so the others are still saved.
     An empty answer means nothing at all could be read: ``main`` fails the run.
     Returns the merged entries and whether the KEV listing was read: when it was
     not, its matches are unknown, and unknown must not pass for "none".
+
+    Args:
+        missing: A dict the caller owns. Each listing that gave no item in this run, because it could not be read or
+            because it answered with nothing, gets an item: the ``source`` of its records, and the words that end its
+            warning, for ``keep_missing_feeds`` (T-519). Nothing is written when it is None.
     """
-    kev_entries = _read_listing("CISA KEV", fetch_kev)
-    entries = list(kev_entries or [])
-    for feed in RSS_FEEDS:
-        entries.extend(_read_listing(feed["source"], partial(_fetch_rss_feed, feed)) or [])
+    read = [("cisa_kev", _read_listing("CISA KEV", fetch_kev)), *((feed["source"], _read_listing(feed["source"], partial(_fetch_rss_feed, feed))) for feed in RSS_FEEDS)]
+    entries = [entry for _, items in read for entry in items or []]
+    if missing is not None:
+        missing.update((source, COULD_NOT_BE_READ if items is None else GAVE_NO_ITEM) for source, items in read if not items)
     logger.info(f"Security feed merged: {len(entries)} items")
-    return entries, kev_entries is not None
+    return entries, read[0][1] is not None
+
+
+def keep_missing_feeds(entries: list[dict[str, Any]], missing: dict[str, str]) -> list[dict[str, Any]]:
+    """The entries of the run with those of the listings that gave nothing, kept from the previous file (T-519).
+
+    A listing that failed, or that answered with no item, took its items out of the file until it gave some again, and the
+    run ended well: without KEV the tab was left without its table and without its matches with the stack. Each listing of
+    ``missing`` now gives the items it has in the previous ``security_latest.json``, the ones under ``items``, as they are
+    there, dates and all, in its place: KEV first, then the feeds in the order of ``RSS_FEEDS``, as every run. One warning
+    per listing names it and says how many were kept, or that the previous file held none of them (T-438): never an
+    address. A previous file that is there and cannot be read whole ends the run with its error before anything is written
+    (T-496). The previous file is not read while ``missing`` is empty. The reading and the warnings are those of the helper
+    of ``src.etl.news._feed``.
+
+    Args:
+        entries: The entries that were read.
+        missing: The ``source`` of each listing that gave nothing in this run, with the words that end its warning.
+
+    Returns:
+        ``entries`` with the kept ones, each listing in its place.
+
+    Raises:
+        ETLError: The previous file is there and cannot be read whole.
+    """
+    if not missing:
+        return entries
+    previous_file = os.path.join(get_project_root(), "data", "security", LATEST_FILE)
+    kept = kept_of_missing_feeds(
+        missing, previous_file, by="source", record="item", records="items", logger=logger, named={"cisa_kev": "CISA KEV"}, under="items"
+    )  # the KEV listing is named as its other lines name it
+    return each_feed_in_its_place(entries, kept, ("cisa_kev", *(feed["source"] for feed in RSS_FEEDS)), "source")
 
 
 def save_security_entries(entries: list[dict[str, Any]], stack_matches: list[dict[str, Any]] | None = None) -> None:
@@ -219,7 +268,7 @@ def save_security_entries(entries: list[dict[str, Any]], stack_matches: list[dic
     output_dir = os.path.join(get_project_root(), "data", "security")
     ensure_directories([output_dir])
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    latest = os.path.join(output_dir, "security_latest.json")
+    latest = os.path.join(output_dir, LATEST_FILE)
     snapshot = os.path.join(output_dir, f"security_{timestamp}.json")
     for path in (snapshot, latest):
         write_json_whole(path, payload)
@@ -254,10 +303,12 @@ def main() -> None:
     """
     logger.info("Starting security feeds ETL")
     try:
-        entries, kev_read = fetch_security_feed()
+        missing: dict[str, str] = {}  # the listings that gave nothing, and why: their items of the previous file are kept (T-519)
+        entries, kev_read = fetch_security_feed(missing)
         if not entries:
             raise RuntimeError("Security feeds ETL read nothing: every source failed or answered with no items (see the errors above); nothing was saved and the previous file is kept")
-        stack_matches = match_stack_to_kev([e for e in entries if e.get("source") == "cisa_kev"])
+        entries = keep_missing_feeds(entries, missing)  # what was read alone decides whether the run fails: a kept item never saves it
+        stack_matches = match_stack_to_kev([e for e in entries if e.get("source") == "cisa_kev"])  # the kept KEV items too: the file keeps its matches with the stack
         if kev_read:
             _sync_stack_cve_alerts(stack_matches)  # before the save: a store that fails ends the run with the previous feeds kept
         else:

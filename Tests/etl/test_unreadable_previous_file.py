@@ -183,7 +183,7 @@ def opensource_projects(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     return Reader("opensource-projects", etl._read_latest, etl.output_dir / "latest.json", etl.logger.name, "list of records", "list", None, {"etl_name": "open_source_intelligence", "phase": "extract"}, ({}, []))  # the file holds entries that are no record by design (T-164): no class for them
 
 
-# --- the trackers of games, the registry of packages, the two feeds that keep what a feed gave before ---#
+# --- the trackers of games, the registry of packages, the feeds that keep what a feed gave before ---#
 
 
 TRACKERS = {  # the id of the row: the module of the tracker
@@ -227,6 +227,52 @@ def selfhosted(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
     monkeypatch.setattr(module, "get_project_root", lambda: str(root))
     latest = Path(root, module.OUTPUT_DIR, module.LATEST_FILE)
     return Reader("selfhosted", lambda: module.keep_missing_feeds([], {"A feed": "down"}), latest, module.logger.name, "list of entries", "list", "dict", {}, None)
+
+
+MERGED = {  # the id of the row: the module of the script, the folder of its file under data/, the words of the line for a file of another shape, and whether its file is an envelope
+    "cloud-updates": ("src.etl.news.news_get_cloud_updates", "cloud_updates", "list of entries", False),
+    "spanish-tech": ("src.etl.news.news_get_spanish_tech", "news", "list of entries", False),
+    "valencia-local": ("src.etl.news.news_get_valencia_local", "valencia_local", "list of entries", False),
+    "lemmy": ("src.etl.news.news_get_lemmy", "news", "list of entries", False),
+    "tldr": ("src.etl.news.news_get_tldr", "tldr", "list of articles", False),
+    "security": ("src.etl.security.security_feeds_etl", "security", "list of items", True),
+}
+
+
+def merged(root: Path, monkeypatch: pytest.MonkeyPatch, id: str) -> Reader:
+    """One of the six scripts that merge several feeds into one file (T-519): the entries of a feed that gave nothing are kept through the helper
+    of ``_feed``, which the script hands its own logger; the security feed keeps them under ``items``, in an envelope. A missing file is the first
+    run, and the helper warns then that nothing was kept (T-438): that first run is proven where each script is tested."""
+    script, folder, what, envelope = MERGED[id]
+    module = importlib.import_module(script)
+    monkeypatch.setattr(module, "get_project_root", lambda: str(root))
+    return Reader(id, lambda: module.keep_missing_feeds([], {"A feed": "down"}), Path(root, "data", folder, module.LATEST_FILE), module.logger.name, what, "dict" if envelope else "list", "dict", {}, None, under="items" if envelope else None)
+
+
+def rss_feeds(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """An ETL of the base class that merges several feeds into one file (T-519): ``load`` keeps the entries of a feed that gave nothing through the
+    helper of ``_feed``, which the class hands its own logger, its name and the stage. A missing file is the first run, and the helper warns then
+    that nothing was kept (T-438): that first run is proven where the ETL is tested."""
+    module = importlib.import_module("src.etl.rss_feeds.rss_feed_etl")
+    etl = module.RSSFeedETL()
+    etl._missing = {"A feed": "down"}
+    return Reader("rss-feeds", lambda: etl._keep_missing_feeds([]), etl.output_dir / module.LATEST_FILE, etl.logger.name, "list of entries", "list", "dict", {"etl_name": etl.name, "phase": "load"}, None)
+
+
+def substack(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """As ``rss_feeds``: the posts of a newsletter that gave nothing, kept by its slug."""
+    module = importlib.import_module("src.etl.substack.substack_etl")
+    etl = module.SubstackETL()
+    etl._missing = {"A feed": "down"}
+    return Reader("substack", lambda: etl._keep_missing_feeds([]), etl.output_dir / module.LATEST_FILE, etl.logger.name, "list of posts", "list", "dict", {"etl_name": etl.name, "phase": "load"}, None)
+
+
+def fourchan_generals(root: Path, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """As ``rss_feeds``: the threads of a board that gave nothing, kept by board."""
+    module = importlib.import_module("src.etl.fourchan.fourchan_generals_etl")
+    etl = module.FourChanGeneralsETL()
+    etl._missing = {"A board": "down"}
+    return Reader("fourchan-generals", lambda: etl._keep_missing_boards([]), etl.output_dir / etl.LATEST_FILE, etl.logger.name, "list of threads", "list", "dict", {"etl_name": etl.name, "phase": "load"}, None)
 
 
 # --- the shorts of a channel: the file keeps the ones the tab no longer lists ---#
@@ -303,6 +349,15 @@ BUILDERS: dict[str, Callable[..., Reader]] = {
     "package-registry": package_registry,
     "podcasts": podcasts,
     "selfhosted": selfhosted,
+    "cloud-updates": lambda root, monkeypatch: merged(root, monkeypatch, "cloud-updates"),
+    "spanish-tech": lambda root, monkeypatch: merged(root, monkeypatch, "spanish-tech"),
+    "valencia-local": lambda root, monkeypatch: merged(root, monkeypatch, "valencia-local"),
+    "lemmy": lambda root, monkeypatch: merged(root, monkeypatch, "lemmy"),
+    "tldr": lambda root, monkeypatch: merged(root, monkeypatch, "tldr"),
+    "security": lambda root, monkeypatch: merged(root, monkeypatch, "security"),
+    "rss-feeds": rss_feeds,
+    "substack": substack,
+    "fourchan-generals": fourchan_generals,
     "youtube-shorts": youtube_shorts,
     "trendshift-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "trendshift-first-seen"),
     "skills-first-seen": lambda root, monkeypatch: first_seen(root, monkeypatch, "skills-first-seen"),

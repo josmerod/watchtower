@@ -1,11 +1,12 @@
 """What the news feeds share: the date of an entry, how a feed is asked for and read, and what a run keeps of a feed that gave nothing.
 
-Internal to ``src.etl.news``: a module imports from here instead of keeping a copy of the helper.
+Internal to ``src.etl.news``: a module imports from here instead of keeping a copy of the helper. The readers of other
+packages that merge several feeds into one file keep through :func:`kept_of_missing_feeds` as well (T-519).
 """
 
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -156,26 +157,41 @@ def kept_of_missing_feeds(
     record: str,
     records: str,
     logger: logging.Logger,
+    under: str | None = None,
+    named: Mapping[str, str] | None = None,
+    drop: Callable[[dict[str, Any]], bool] | None = None,
+    etl_name: str | None = None,
+    phase: str | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """For each feed that gave nothing in a run, the records the previous file holds of it, and one warning that says what was kept (T-413, T-438).
 
     A feed that was down, or that answered with nothing, took its records out of the file until it gave some again, and the
     run ended well. Each feed of ``missing`` gets back the records it has in ``previous_file``, as they are there, dates and
-    all. One warning per feed names it by its name, never by its address, and says one of two things: how many were kept and
-    why the feed gave nothing; or that nothing was kept, why the feed gave nothing, and that the previous file held none of it.
+    all. One warning per feed names it by its name, never by its address, and says one of three things: how many were kept,
+    and why the feed gave nothing; that nothing was kept, why the feed gave nothing, and that the previous file held none of
+    it; or that nothing was kept because the run gives again what the file held of it (``drop``). The count is of what stays
+    in the file.
 
     A previous file that is there and cannot be read whole ends the reading with ``ETLError`` before anything is written
     (T-496): the records it holds of a feed that gave nothing are nowhere else, and the next file would go without them. No
     file at all is the first run: nothing is kept, and each feed says so. The file is not read while ``missing`` is empty.
 
     Args:
-        missing: Each feed that gave nothing in the run, by the name that names it in the log, with the words that end its
-            warning.
+        missing: Each feed that gave nothing in the run, by the value its records carry under ``by``, with the words that end
+            its warning.
         previous_file: The file of the previous run.
         by: The field of a record that names its feed.
         record: What the file holds, in the singular: ``"entry"`` or ``"episode"``, the word of the line when one was kept.
         records: The same in the plural, ``"entries"`` or ``"episodes"``: the word of the other lines.
         logger: The logger of the ETL: the warnings go out under its name.
+        under: The key the file keeps its records under (``{"items": [...]}``, the envelope of the security feed), None for a
+            file that is a list (T-519).
+        named: For a feed of ``missing``, the name it takes in its warning when its records name it otherwise: a feed
+            configured without a name names itself in the file by its address, and no line says one (T-519).
+        drop: For a record of the previous file, whether the run gives it again through another feed (a story cross-posted to
+            two communities, one that runs in several editions): it is left out and not counted. None keeps every record.
+        etl_name: The name the base class gives its ETL, for the context of the error; None for a plain module.
+        phase: The stage that reads the file, for the same context.
 
     Returns:
         The records kept, by feed, in the order of ``missing``; each feed of ``missing`` has its key.
@@ -185,13 +201,33 @@ def kept_of_missing_feeds(
     """
     if not missing:
         return {}
-    previous = read_previous(previous_file, what=f"list of {records}", shape=list, each=dict, logger=logger) or []
+    previous = read_previous(previous_file, what=f"list of {records}", shape=dict if under else list, each=dict, logger=logger, etl_name=etl_name, phase=phase, under=under)
+    held: list[dict[str, Any]] = (previous or {}).get(under, []) if under else previous or []
     kept: dict[str, list[dict[str, Any]]] = {}
     for feed, why in missing.items():
-        kept[feed] = [item for item in previous if isinstance(item, dict) and item.get(by) == feed]
-        count = len(kept[feed])
+        of_feed = [item for item in held if item.get(by) == feed]
+        kept[feed] = [item for item in of_feed if not (drop and drop(item))]
+        name = (named or {}).get(feed, feed)
+        count, again = len(kept[feed]), len(of_feed) - len(kept[feed])
         if count:
-            logger.warning(f"Kept {count} {record if count == 1 else records} of {feed} from the previous file: {why}")
+            more = f"; another feed gives again {again} {record if again == 1 else records} of them" if again else ""
+            logger.warning(f"Kept {count} {record if count == 1 else records} of {name} from the previous file: {why}{more}")
+        elif again:
+            logger.warning(f"Kept nothing of {name} from the previous file: {why}, and another feed gives again what the file held of it")
         else:
-            logger.warning(f"Kept nothing of {feed} from the previous file: {why}, and the file held none of its {records}")
+            logger.warning(f"Kept nothing of {name} from the previous file: {why}, and the file held none of its {records}")
     return kept
+
+
+def each_feed_in_its_place(records: list[dict[str, Any]], kept: Mapping[str, list[dict[str, Any]]], feeds: Iterable[str], by: str) -> list[dict[str, Any]]:
+    """``records`` with those of ``kept``: each feed where it stands in ``feeds``, as in a run where every feed answered (T-519).
+
+    A file that goes by feed, and not by date, keeps its order when a feed gave nothing: the records the previous file holds
+    of it take the place its own would. The feeds are those of ``feeds`` that are in the file, in its order, and then any other.
+    """
+    by_feed: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        by_feed.setdefault(str(record.get(by)), []).append(record)
+    by_feed.update(kept)  # a feed that gave nothing has no record of this run: its kept records are all its place holds
+    order = [feed for feed in feeds if feed in by_feed]  # ``feeds`` is walked once: it may be a generator
+    return [record for feed in order + [feed for feed in by_feed if feed not in order] for record in by_feed[feed]]

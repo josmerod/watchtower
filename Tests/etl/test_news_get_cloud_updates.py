@@ -7,6 +7,10 @@ until its file was a day old.
 Now the run fails only when no feed could be read: with nothing to save it ends with a ``RuntimeError``. One failed feed is
 still only logged, and the others are saved, as before.
 
+Since T-519 a feed that gives nothing, because its request failed or because it answered with no entry, keeps in the file the
+entries it had in the previous one: until then they went out of it until the feed gave some again, and an answer with no entry
+left not even a line.
+
 The tests never touch the network (``requests.get`` is faked) and never read or write a real ``data/``: the project root is
 ``tmp_path``.
 """
@@ -16,12 +20,14 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 import requests
 
 from src.etl.news import news_get_cloud_updates as etl
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.exceptions.etl import ETLError
 from src.utils import file_system
 
 REFUSED = requests.ConnectionError("the feed: connection refused")
@@ -289,3 +295,152 @@ def test_the_request_carries_the_user_agent_of_watchtower(root: Path, monkeypatc
     etl.main()
 
     assert seen == [{"User-Agent": WATCHTOWER_USER_AGENT}] * len(etl.FEEDS)
+
+
+# ---- T-519: the entries of a feed that gave nothing stay in the file, whether it could not be read or answered with no entry ----
+
+QUIET, *ANSWERING = etl.FEEDS  # the feed that gives nothing in these runs, and the ones that answer
+QUIET_SOURCE = f"cloud_{QUIET}"  # how an entry names its feed
+FOLDER = Path("data") / "cloud_updates"
+DAY, OLDER_DAY = "2026-12-05T10:00:00+00:00", "2026-11-01T10:00:00+00:00"  # the date of an entry a feed answers with, and an older one
+DOWN = requests.ConnectionError("the wire was cut")
+GIVES_NOTHING = [(DOWN, "the feed could not be read in this run"), (EMPTY_FEED, "the feed gave no entry in this run")]  # the two ways a feed gives nothing, and the words that end its warning
+KEPT_TITLES = ["Kept, the newest", "Kept, older", "Kept, without a date"]
+ANSWERED = [f"News of {source}" for source in ANSWERING]  # what the other feeds answer in these runs: one entry each
+
+
+def _entry(source: str, title: str, published: str = DAY) -> dict[str, object]:
+    """An entry as the module writes it (``test_a_feed_with_one_entry_in_every_feed_is_saved_as_before`` pins the whole shape)."""
+    return {"source": source, "title": title, "link": f"https://example.test/{title.replace(' ', '-')}", "published": published, "summary": "A summary", "categories": ["Compute"], "fetched_at": "2026-12-05T18:06:00+00:00", "language": "en", "content_type": "cloud_update"}
+
+
+# What a run before left where every feed answered: three entries of the quiet feed (the newest of the file, an older one, one without a date) and an older one of each other feed.
+EVERY_FEED = [_entry(QUIET_SOURCE, "Kept, the newest"), *(_entry(f"cloud_{source}", f"Of the run before, {source}", OLDER_DAY) for source in ANSWERING), _entry(QUIET_SOURCE, "Kept, older", OLDER_DAY), _entry(QUIET_SOURCE, "Kept, without a date", "")]
+
+
+def _write_previous(root: Path, entries: list[dict[str, object]] | bytes) -> bytes:
+    """The ``latest`` file of the run before. Returns its bytes: a run that fails must leave them as they are."""
+    path = _previous(root)
+    path.write_bytes(entries if isinstance(entries, bytes) else json.dumps(entries, indent=2, ensure_ascii=False).encode("utf-8"))
+    return path.read_bytes()
+
+
+def _lines(caplog: pytest.LogCaptureFixture, level: str, start: str = "") -> list[str]:
+    """The lines of the module's logger at ``level`` that begin with ``start``."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelname == level and record.getMessage().startswith(start)]
+
+
+def _assert_no_address(caplog: pytest.LogCaptureFixture) -> None:
+    assert not any("http" in record.getMessage() for record in caplog.records if record.levelname in ("WARNING", "ERROR"))
+
+
+@pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING, ids=["cannot be read", "answers with no entry"])
+def test_a_feed_that_gives_nothing_keeps_its_entries_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, gives: Any, ending: str) -> None:
+    """T-519. Until it, the run wrote what the other feeds answered alone, ended well, and the entries of that feed were gone from the file until it
+    gave some again; an answer with no entry left not even a line. They are kept now, as the previous file holds them, in the place of their feed,
+    and what the other feeds answered replaces theirs. One warning names the feed and the count; no warning and no error names an address."""
+    previous = _write_previous(root, EVERY_FEED)
+    calls = _answer(monkeypatch, **{source: _one_entry(source) for source in ANSWERING}, **{QUIET: gives})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = _saved(root)
+    assert [entry["title"] for entry in saved] == [*KEPT_TITLES, *ANSWERED]
+    assert [entry for entry in saved if entry["source"] == QUIET_SOURCE] == [entry for entry in EVERY_FEED if entry["source"] == QUIET_SOURCE]  # as they were, dates and all
+    latest = root / FOLDER / etl.LATEST_FILE
+    assert latest.read_bytes() != previous
+    (dated,) = [path for path in latest.parent.iterdir() if path.name != etl.LATEST_FILE]
+    assert dated.read_bytes() == latest.read_bytes()  # the dated copy of the run holds them too
+    assert _lines(caplog, "WARNING", "Kept ") == [f"Kept 3 entries of {QUIET} from the previous file: {ending}"]
+    assert _lines(caplog, "ERROR") == ([f"Failed to fetch {QUIET}: ConnectionError"] if gives is DOWN else [])  # the line that says the feed failed, as it was; an answer with no entry is no failed request
+    assert calls == [etl.FEEDS[QUIET], *(etl.FEEDS[source] for source in ANSWERING)]  # each feed asked once
+    _assert_no_address(caplog)
+
+
+@pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING, ids=["cannot be read", "answers with no entry"])
+def test_a_first_run_with_a_feed_that_gives_nothing_writes_what_it_read_and_says_it(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, gives: Any, ending: str) -> None:
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says that nothing was kept, why the feed gave
+    nothing, and that the previous file held none of its entries (T-438)."""
+    _answer(monkeypatch, **{source: _one_entry(source) for source in ANSWERING}, **{QUIET: gives})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(root)] == ANSWERED
+    assert _lines(caplog, "WARNING", "Kept ") == [f"Kept nothing of {QUIET} from the previous file: {ending}, and the file held none of its entries"]
+
+
+def test_a_run_where_every_feed_answers_writes_what_it_read_and_carries_nothing_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The previous file holds an older entry of each feed: the file of the run is what the feeds answered, each entry once, and no line speaks of kept entries."""
+    _write_previous(root, EVERY_FEED)
+    _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [entry["title"] for entry in _saved(root)] == [f"News of {source}" for source in etl.FEEDS]
+    assert _lines(caplog, "WARNING") == []
+
+
+def test_a_run_where_no_feed_gives_an_entry_fails_and_the_previous_file_stays(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What was read alone decides whether the run fails. The previous file holds entries of every feed, enough to write a file from: they are not
+    written as a run of their own, and no line says that entries were kept."""
+    previous = _write_previous(root, EVERY_FEED)
+    _answer(monkeypatch, **{QUIET: DOWN, **dict.fromkeys(ANSWERING, EMPTY_FEED)})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match="read nothing"):
+        etl.main()
+
+    assert (root / FOLDER / etl.LATEST_FILE).read_bytes() == previous
+    assert [path.name for path in (root / FOLDER).iterdir()] == [etl.LATEST_FILE]  # no dated copy of a failure
+    assert _lines(caplog, "WARNING", "Kept ") == []
+
+
+def test_the_entries_kept_by_a_run_are_in_the_next_one_once_and_are_gone_when_the_feed_answers_again(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Run after run while a feed gives nothing, and the run when it answers again. Its entries are in every file once, with the dates they had:
+    nothing is carried from a file into the next one twice, and what the feed gives replaces what was kept for it."""
+    _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+    etl.main()
+    its_entries = [entry for entry in _saved(root) if entry["source"] == QUIET_SOURCE]
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    for _ in range(2):  # the feed gives nothing in two runs one after the other
+        _answer(monkeypatch, **{source: _one_entry(source) for source in ANSWERING}, **{QUIET: DOWN})
+        etl.main()
+        saved = _saved(root)
+        assert [entry["title"] for entry in saved] == [f"News of {QUIET}", *ANSWERED]
+        assert [entry for entry in saved if entry["source"] == QUIET_SOURCE] == its_entries
+
+    assert _lines(caplog, "WARNING", "Kept ") == [f"Kept 1 entry of {QUIET} from the previous file: the feed could not be read in this run"] * 2  # one line per run
+    _answer(monkeypatch, **{source: _one_entry(source) for source in etl.FEEDS})
+    etl.main()
+    assert [entry["title"] for entry in _saved(root)] == [f"News of {source}" for source in etl.FEEDS]
+    assert len(_lines(caplog, "WARNING", "Kept ")) == 2  # the run where every feed answers says nothing of kept entries
+
+
+DAMAGED = [  # a file of the run before that cannot be read whole, and how the line of the reading says it
+    pytest.param(b'[{"title": "half of an entry"', "JSONDecodeError:", id="not-JSON"),  # the file of a write that failed, or of a restore cut short
+    pytest.param(b'{"entries": []}', "ValueError: the file holds no list of entries", id="not-a-list"),  # JSON, and not the shape of the file
+    pytest.param(b'[{"source": "cloud_aws_whats_new", "title": "Kept"}, "a line of text"]', "ValueError: the file holds no list of entries", id="a-record-of-another-kind"),
+]
+
+
+@pytest.mark.parametrize(("previous", "how"), DAMAGED)
+def test_a_previous_file_that_cannot_be_read_whole_ends_the_run_with_error_and_leaves_every_file_as_it_is(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, previous: bytes, how: str) -> None:
+    """T-496. The previous file is read to keep entries from it: one that is there and cannot be read whole ends the run with ``ETLError`` before anything
+    is written. The helper says how in one line at ERROR, the wrapper of the script says the type and raises it, and the file stays as it is."""
+    was = _write_previous(root, previous)
+    _answer(monkeypatch, **{source: _one_entry(source) for source in ANSWERING}, **{QUIET: DOWN})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(ETLError):
+        etl.main()
+
+    said, closed = _lines(caplog, "ERROR")[-2:]
+    assert said.startswith(f"The file of the run before could not be read whole ({how}") and said.endswith("): the run ends here and leaves the file as it is")
+    assert closed == "Cloud Updates ETL failed: ETLError"  # the type of the error alone
+    assert _lines(caplog, "WARNING", "Kept ") == []  # no feed says that nothing was kept: the reading ended first
+    assert (root / FOLDER / etl.LATEST_FILE).read_bytes() == was == previous
+    assert [path.name for path in (root / FOLDER).iterdir()] == [etl.LATEST_FILE]  # nothing written next to it either
