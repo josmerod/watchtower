@@ -94,9 +94,12 @@
     }, 150);
   }
 
+  // What a click marks is what is rendered, never every row of the document: News keeps its twelve subtabs in
+  // the DOM and the closed ones are display:none, so a row without a layout box was never shown (T-518).
   function markAllVisible() {
     var set = readSet();
     document.querySelectorAll("tr[data-item-hash]").forEach(function (row) {
+      if (row.getClientRects().length === 0) return;
       set.add(row.getAttribute("data-item-hash"));
     });
     writeSet(set);
