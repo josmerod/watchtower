@@ -78,6 +78,7 @@ _SORT_OPTIONS = [
     {"label": "Más vistos", "value": "most_viewed"},
 ]
 _PER_PAGE_OPTIONS = [{"label": str(size), "value": size} for size in (12, 24, 48, 96)]
+SEARCH_DEBOUNCE_MS = 400  # the search runs on the server, over every video of the chosen themes: wait for a pause in typing (T-520)
 
 # What the tab opens on when this browser saved nothing, or nothing it can use.
 _DEFAULT_FILTERS = {"channel": _CHANNEL_ALL_VALUE, "theme": _THEME_DEFAULT_VALUE, "search": "", "date": "all", "sort": "date_desc", "per_page": _DEFAULT_PAGE_SIZE}
@@ -1236,6 +1237,7 @@ def render_videos_tab():
                                 placeholder="Buscar vídeos…",
                                 type="text",
                                 value=filters["search"] or None,
+                                debounce=SEARCH_DEBOUNCE_MS,
                                 className="mb-3",
                             ),
                         ],
