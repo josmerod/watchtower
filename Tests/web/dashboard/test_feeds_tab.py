@@ -579,6 +579,16 @@ def test_the_read_state_script_says_so_when_every_row_of_a_table_is_hidden():
     assert "updateNotes(hide);" in js  # on every pass, so the note leaves with the toggle or with a new page
 
 
+def test_the_read_state_script_marks_only_the_rows_on_screen():
+    """News keeps its twelve subtabs in the DOM, the closed ones unrendered: one click read every one of them (T-518)."""
+    js = (JS / "read_state.js").read_text(encoding="utf-8")
+    (body,) = re.findall(r"function markAllVisible\(\) \{(.*?)\n  \}", js, flags=re.S)
+
+    assert "if (row.getClientRects().length === 0) return;" in body, "a row that is not on screen is marked as read again"
+    assert body.index("getClientRects()") < body.index("set.add("), "the rows off screen are skipped before any is added"
+    assert js.count("getClientRects()") == 1, "only the mark takes what is on screen: apply() still goes over every row of the document"
+
+
 # ---------------------------------------------------------------------------
 # Export and the global search
 # ---------------------------------------------------------------------------
