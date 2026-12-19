@@ -18,12 +18,18 @@ No line names a newsletter by the address of its feed: by its slug (T-397).
 One level retries (T-397): the helper asks a feed three times, and the base class asks ``extract`` once, where it asks
 the other ETLs four times. A run in which every feed failed still fails on its own: one failure in the circuit breaker,
 and ``failed`` in its summary.
+
+A newsletter that gives nothing, because its request failed or because it answered with no post, costs that newsletter
+alone (T-519): the file of the run keeps the posts it had in the previous ``latest.json``, as they are there and in its
+place among the newsletters, and a warning says how many were kept, or that the previous file held none of it. What was
+read alone decides how the run ends, as before: no kept post saves a run that read nothing.
 """
 
 import os
 from datetime import UTC, datetime
 
 from src.etl.base import BaseETL
+from src.etl.news._feed import each_feed_in_its_place, kept_of_missing_feeds
 from src.exceptions.base import error_text
 from src.utils.feed_fetch import FeedUnavailable, fetch_feed
 from src.utils.file_system import write_json_whole
@@ -37,6 +43,10 @@ DEFAULT_NEWSLETTERS: list[str | dict[str, str]] = [
     {"slug": "interconnects", "url": "https://www.interconnects.ai/feed"},  # Interconnects (AI research) by Nathan Lambert
     "thepragmaticengineer",  # The Pragmatic Engineer (redirects to custom domain)
 ]
+LATEST_FILE = "latest.json"
+# How the warning of a newsletter that gave nothing ends, by the way it gave nothing (T-519).
+COULD_NOT_BE_READ = "the feed could not be read in this run"
+GAVE_NO_POST = "the feed gave no post in this run"
 
 
 def _feed_address(newsletter: str | dict[str, str]) -> tuple[str, str]:
@@ -86,6 +96,7 @@ class SubstackETL(BaseETL):
         super().__init__(name=name, max_retries=max_retries, **kwargs)
         self.newsletters = newsletters or DEFAULT_NEWSLETTERS
         self.max_posts_per_newsletter = max_posts_per_newsletter
+        self._missing: dict[str, str] = {}  # what ``extract`` writes down: the newsletters that gave nothing, and why (T-519)
 
     # ------------------------------------------------------------------ #
     # ETL phases
@@ -95,29 +106,32 @@ class SubstackETL(BaseETL):
         """Extract post metadata from Substack RSS feeds.
 
         A newsletter that cannot be read is logged as an error and skipped while the others answer; when every one of
-        them failed, the stage raises, so the base class counts a failed run and not an empty one (PR 113).
+        them failed, the stage raises, so the base class counts a failed run and not an empty one (PR 113). A newsletter
+        that gives nothing, because its request failed or because it answered with no post, goes into ``_missing`` with
+        the words that end its warning: ``load`` keeps from the previous file the posts it had there (T-519).
         """
         all_entries: list[dict] = []
         failed = 0
+        self._missing = {}  # asked again by the class after a failed attempt, the stage writes the attempt down alone
 
         # Settled before the first request: a configuration that names no newsletter fails the run before anything is asked
         addresses = [_feed_address(newsletter) for newsletter in self.newsletters]
         for slug, feed_url in addresses:
             self.logger.info(f"Fetching RSS feed: {slug}")
 
+            before, failed_before = len(all_entries), failed  # a newsletter that adds no post gave nothing in this run (T-519)
             try:
                 parsed = fetch_feed(feed_url, slug, self.logger)
 
                 if parsed.bozo and not parsed.entries:
                     # The class of the error, and its message when it quotes no address (T-410)
                     self.logger.warning(f"Feed for '{slug}' returned errors: {error_text(parsed.bozo_exception)}")
-                    continue
-
-                entries = parsed.entries[: self.max_posts_per_newsletter]
-                for entry in entries:
-                    entry["_newsletter_slug"] = slug
-                all_entries.extend(entries)
-                self.logger.info(f"  → Got {len(entries)} posts from '{slug}'")
+                else:
+                    entries = parsed.entries[: self.max_posts_per_newsletter]
+                    for entry in entries:
+                        entry["_newsletter_slug"] = slug
+                    all_entries.extend(entries)
+                    self.logger.info(f"  → Got {len(entries)} posts from '{slug}'")
 
             except FeedUnavailable as exc:
                 # A failed request is not a feed without posts. The helper logged each attempt worth another; this is the one
@@ -127,6 +141,8 @@ class SubstackETL(BaseETL):
             except Exception as e:  # broad by design: what reading an external feed raises outside the request. The class of the exception is the cause, never its message
                 self.logger.error(f"  → Error fetching '{slug}': {type(e).__name__}")
                 failed += 1
+            if len(all_entries) == before:
+                self._missing[slug] = COULD_NOT_BE_READ if failed > failed_before else GAVE_NO_POST
 
         # Every feed failed: a failed run for BaseETL.run(), not the empty one an empty list would make of it (T-214)
         if self.newsletters and failed == len(self.newsletters):
@@ -189,7 +205,7 @@ class SubstackETL(BaseETL):
         return transformed
 
     def load(self, data: list[dict]) -> None:
-        """Write transformed posts to JSON files.
+        """Write transformed posts to JSON files, with those of the newsletters that gave nothing, kept from the previous file (T-519).
 
         Args:
             data: Transformed article dicts.
@@ -198,6 +214,7 @@ class SubstackETL(BaseETL):
             self.logger.warning("No data to load.")
             return
 
+        data = self._keep_missing_feeds(data)
         os.makedirs(self.output_dir, exist_ok=True)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -208,11 +225,37 @@ class SubstackETL(BaseETL):
         self.logger.info(f"Saved timestamped snapshot → {ts_path}")
 
         # Latest file (consumed by the dashboard)
-        latest_path = os.path.join(self.output_dir, "latest.json")
+        latest_path = os.path.join(self.output_dir, LATEST_FILE)
         write_json_whole(latest_path, data)
         self.logger.info(f"Updated latest.json → {latest_path}")
 
         self.metrics.records_loaded = len(data)
+
+    def _keep_missing_feeds(self, data: list[dict]) -> list[dict]:
+        """The posts of the run with those of the newsletters that gave nothing, kept from the previous ``latest.json`` (T-519).
+
+        A newsletter that was down, or that answered with no post, took its posts out of the file until it gave some again,
+        and the run ended well. Each newsletter of ``_missing`` now gives the posts it has in the previous ``latest.json``,
+        as they are there, dates and all, in its place: the file goes by newsletter, in the order of ``newsletters``, as
+        every run. One warning per newsletter names it by its slug and says how many were kept, or that the previous file
+        held none of them (T-438): never the address of its feed. A previous file that is there and cannot be read whole
+        ends the load with ``ETLError`` before anything is written (T-496), and the class ends the run with it. The previous
+        file is not read while no newsletter is missing. ``run()`` calls ``load`` only with posts: no kept post saves a run
+        that read nothing. The reading and the warnings are those of the helper of ``src.etl.news._feed``.
+
+        Args:
+            data: The posts of the run, transformed.
+
+        Returns:
+            ``data`` with the kept ones, each newsletter in its place.
+
+        Raises:
+            ETLError: The previous file is there and cannot be read whole.
+        """
+        if not self._missing:
+            return data
+        kept = kept_of_missing_feeds(self._missing, self.output_dir / LATEST_FILE, by="newsletter", record="post", records="posts", logger=self.logger, etl_name=self.name, phase="load")
+        return each_feed_in_its_place(data, kept, (_feed_address(newsletter)[0] for newsletter in self.newsletters), "newsletter")
 
 
 if __name__ == "__main__":

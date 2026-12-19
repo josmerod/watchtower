@@ -4,6 +4,13 @@ Fetches new service announcements and updates from major cloud providers.
 Outputs to data/cloud_updates/ for a new cloud-updates category.
 
 Sources: AWS What's New, CNCF Blog, GitHub Blog
+
+Three feeds go into one file. A feed whose request fails, or that answers with
+no entry, costs that feed alone: the file of the run keeps the entries that
+feed had in the previous ``cloud_updates_latest.json``, with their dates as they
+are and in its place among the feeds, and a warning says how many were kept and
+which feed it was, or that the previous file held none of it (T-519). A run
+where no feed gave an entry fails and keeps the previous file.
 """
 
 import os
@@ -15,6 +22,7 @@ import feedparser
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
+from src.etl.news._feed import each_feed_in_its_place, kept_of_missing_feeds
 from src.utils.datetime_utils import zone_name_as_offset
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
 from src.utils.logging import get_logger
@@ -35,6 +43,10 @@ FEEDS: dict[str, str] = {
 }
 
 HEADERS = {"User-Agent": WATCHTOWER_USER_AGENT}
+LATEST_FILE = "cloud_updates_latest.json"
+# How the warning of a feed that gave nothing ends, by the way it gave nothing (T-519).
+COULD_NOT_BE_READ = "the feed could not be read in this run"
+GAVE_NO_ENTRY = "the feed gave no entry in this run"
 
 
 def _parse_date(date_str: str) -> str:
@@ -73,11 +85,22 @@ def _strip_html(text: str) -> str:
     return re.sub(r"<[^>]+>", "", text).strip()[:500]
 
 
-def fetch_feeds() -> list[dict[str, Any]]:
+def fetch_feeds(missing: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Fetch and parse every cloud feed, merged in the order of ``FEEDS``.
+
+    Args:
+        missing: A dict the caller owns. Each feed that gave no entry in this run, because its request failed or because
+            it answered with nothing, gets an item: the ``source`` of its entries, and the words that end its warning, for
+            ``keep_missing_feeds`` (T-519). Nothing is written when it is None.
+
+    Returns:
+        The entries that were read.
+    """
     entries: list[dict[str, Any]] = []
 
     for source, url in FEEDS.items():
         logger.info(f"Fetching {source} from {url}")
+        before = len(entries)  # a feed that adds no entry gave nothing in this run: its request failed, or it answered with nothing (T-519)
         try:
             resp = requests.get(url, headers=HEADERS, timeout=30)
             resp.raise_for_status()
@@ -107,10 +130,43 @@ def fetch_feeds() -> list[dict[str, Any]]:
         except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as e:
             # The type of the error alone: its message may quote an address (T-397).
             logger.error(f"Failed to fetch {source}: {type(e).__name__}")
+            if missing is not None and len(entries) == before:
+                missing[f"cloud_{source}"] = COULD_NOT_BE_READ
             continue
+        if len(entries) == before and missing is not None:
+            missing[f"cloud_{source}"] = GAVE_NO_ENTRY  # an answer with no entry gives none either: until T-519 no line said so
 
     logger.info(f"Retrieved {len(entries)} items from cloud feeds")
     return entries
+
+
+def keep_missing_feeds(entries: list[dict[str, Any]], missing: dict[str, str]) -> list[dict[str, Any]]:
+    """The entries of the run with those of the feeds that gave nothing, kept from the previous file (T-519).
+
+    A feed that was down, or that answered with no entry, took its entries out of the file until it gave entries again,
+    and the run ended well. Each feed of ``missing`` now gives the entries it has in the previous ``cloud_updates_latest.json``,
+    as they are there, dates and all, in its place: the file goes by feed, in the order of ``FEEDS``, as every run. One
+    warning per feed names it and says how many were kept, or that the previous file held none of them (T-438): never the
+    address of the feed. A previous file that is there and cannot be read whole ends the run with its error before anything
+    is written (T-496). The previous file is not read while ``missing`` is empty. The reading and the warnings are those of
+    the helper of the family.
+
+    Args:
+        entries: The entries that were read.
+        missing: The ``source`` of each feed that gave nothing in this run, with the words that end its warning.
+
+    Returns:
+        ``entries`` with the kept ones, each feed in its place.
+
+    Raises:
+        ETLError: The previous file is there and cannot be read whole.
+    """
+    if not missing:
+        return entries
+    previous_file = os.path.join(get_project_root(), "data", "cloud_updates", LATEST_FILE)
+    # named as its line of failure names it
+    kept = kept_of_missing_feeds(missing, previous_file, by="source", record="entry", records="entries", logger=logger, named={f"cloud_{source}": source for source in FEEDS})
+    return each_feed_in_its_place(entries, kept, (f"cloud_{source}" for source in FEEDS), "source")
 
 
 def save_entries(entries: list[dict[str, Any]]) -> None:
@@ -121,7 +177,7 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
     output_dir = os.path.join(get_project_root(), "data", "cloud_updates")
     ensure_directories([output_dir])
 
-    latest = os.path.join(output_dir, "cloud_updates_latest.json")
+    latest = os.path.join(output_dir, LATEST_FILE)
     write_json_whole(latest, entries)
 
     # Timestamped snapshot for history/trend analyses (spec 13 M5)
@@ -135,9 +191,11 @@ def save_entries(entries: list[dict[str, Any]]) -> None:
 def main():
     logger.info("Starting Cloud Updates RSS ETL")
     try:
-        entries = fetch_feeds()
+        missing: dict[str, str] = {}  # the feeds that gave nothing, and why: their entries of the previous file are kept (T-519)
+        entries = fetch_feeds(missing)
         if not entries:
             raise RuntimeError("Cloud Updates ETL read nothing: no entries from the feed; nothing was saved and the previous file is kept")
+        entries = keep_missing_feeds(entries, missing)  # what was read alone decides whether the run fails: a kept entry never saves it
         save_entries(entries)
         logger.info(f"Done. {len(entries)} items.")
     except Exception as e:  # broad by design: whole-pipeline wrapper (feeds fetch + parse + save)

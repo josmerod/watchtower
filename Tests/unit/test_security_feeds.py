@@ -10,6 +10,7 @@ import tenacity
 
 from src.alerts import rules_store
 from src.etl.security import security_feeds_etl as etl
+from src.exceptions.etl import ETLError
 from src.utils import retry
 from src.web.dashboard.components import security_tab
 from Tests.etl import etl_log_types_support as s
@@ -98,11 +99,12 @@ def _refusing(monkeypatch):
     return attempts
 
 
-def _get_answering(monkeypatch, refusing=frozenset(), empty=frozenset()):
+def _get_answering(monkeypatch, refusing=frozenset(), empty=frozenset(), catalog=None):
     """Make ``requests.get`` answer each listing by URL; return the attempts per listing.
 
     A listing in ``refusing`` raises ``ConnectionError``, one in ``empty`` answers well-formed with no
-    items, and any other with its items.
+    items, and any other with its items. The KEV listing answers with ``catalog``, and with ``[_KEV]``
+    when none is given.
     """
     attempts: dict[str, int] = {}
 
@@ -112,7 +114,7 @@ def _get_answering(monkeypatch, refusing=frozenset(), empty=frozenset()):
         if listing in refusing:
             raise etl.requests.ConnectionError(f"connection refused: {url}")
         if listing == KEV:
-            return _FakeResponse({"vulnerabilities": [] if listing in empty else [_KEV]})
+            return _FakeResponse({"vulnerabilities": [] if listing in empty else catalog or [_KEV]})
         return _FakeResponse(None, content=(EMPTY_RSS if listing in empty else RSS).encode())
 
     monkeypatch.setattr(etl.requests, "get", get)
@@ -269,6 +271,172 @@ def test_an_empty_kev_answer_is_a_real_answer_and_the_rules_follow_it(monkeypatc
     assert len(handed) == 1 and handed[0] == []
 
 
+# --- T-519: the items of a listing that gave nothing stay in the file ------------------------------------------
+# The file merges four listings under ``items``. Until T-519 a listing that failed, or that answered with no item, went out of the
+# file with its items until it gave some again, and the run ended well; an answer with no item left not even a line. Without KEV the
+# tab was left without its table and without its crosses with the stack. Its items are kept now from the previous file, as they are
+# there and in their place, KEV first, and the crosses with the stack are matched again over the kept KEV items.
+
+N8N = {**_KEV, "cveID": "CVE-2026-0001", "product": "n8n", "vendor": "n8n"}  # a KEV entry of a product of the stack: it crosses with it
+QUIET = "krebs"
+GIVES_NOTHING = [("refusing", etl.COULD_NOT_BE_READ), ("empty", etl.GAVE_NO_ITEM)]  # the two ways a listing gives nothing, and the words that end its warning
+
+
+def _good_run_before(monkeypatch, tmp_path):
+    """A run where every listing answered, KEV with ``N8N`` too; return what it saved."""
+    _get_answering(monkeypatch, catalog=[N8N, _KEV])
+    etl.main()
+    return _saved(tmp_path)
+
+
+def _kept(caplog):
+    """The lines of the module's logger that say what was kept of a listing that gave nothing."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("Kept ")]
+
+
+def _assert_no_address(caplog):
+    assert not any("http" in record.getMessage() for record in caplog.records if record.levelname in ("WARNING", "ERROR"))
+
+
+@pytest.mark.parametrize(("way", "ending"), GIVES_NOTHING)
+def test_a_kev_listing_that_gives_nothing_keeps_its_items_and_the_crosses_of_the_stack_with_them(monkeypatch, tmp_path, caplog, way, ending):
+    """T-519. Until it, a KEV listing that gave nothing took its items out of the file, and with them the crosses with the stack: the tab was
+    left without its table. The items the previous file holds of KEV are kept now, KEV first, as they were, and the crosses with the
+    stack are matched again over them: the file keeps its matches. One warning names the listing and the count; no line names an address."""
+    _run_hermetic(monkeypatch, tmp_path)
+    before = _good_run_before(monkeypatch, tmp_path)
+    assert [match["repo"] for match in before["stack_matches"]] == ["n8n-io/n8n"]
+    _get_answering(monkeypatch, catalog=[N8N, _KEV], **{way: {KEV}})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()  # ends well: three listings were read
+
+    saved = _saved(tmp_path)
+    assert [item["source"] for item in saved["items"]] == ["cisa_kev"] * 2 + SAVED_ORDER[1:]  # the kept KEV items first: their place
+    assert saved["items"][:2] == before["items"][:2]  # as they were, dates and all
+    assert saved["stack_matches"] == before["stack_matches"]  # the crosses with the stack, matched over the kept items
+    assert _kept(caplog) == [f"Kept 2 items of CISA KEV from the previous file: {ending}"]
+    _assert_no_address(caplog)
+
+
+def test_a_kev_listing_that_cannot_be_read_leaves_the_stack_cve_alert_rules_as_they_are_kept_items_or_not(monkeypatch, tmp_path):
+    """KEV could not be read: its matches are unknown to the run, kept items or not, and no rule is touched."""
+    _run_hermetic(monkeypatch, tmp_path)
+    _good_run_before(monkeypatch, tmp_path)
+    handed = _spy_on_the_alert_store(monkeypatch)
+    _get_answering(monkeypatch, catalog=[N8N, _KEV], refusing={KEV})
+
+    etl.main()
+
+    assert handed == []  # nothing reached the store: no rule created, none retired
+
+
+def test_an_empty_kev_answer_follows_the_kept_items_and_the_rules_hear_their_matches(monkeypatch, tmp_path):
+    """A KEV listing that answers with no entry is read, not failed: the store hears the matches of the items kept for it, and the rules stay."""
+    _run_hermetic(monkeypatch, tmp_path)
+    _good_run_before(monkeypatch, tmp_path)
+    handed = _spy_on_the_alert_store(monkeypatch)
+    _get_answering(monkeypatch, catalog=[N8N, _KEV], empty={KEV})
+
+    etl.main()
+
+    assert handed == [_saved(tmp_path)["stack_matches"]] and handed[0][0]["repo"] == "n8n-io/n8n"
+
+
+@pytest.mark.parametrize(("way", "ending"), GIVES_NOTHING)
+def test_an_rss_listing_that_gives_nothing_keeps_its_items_of_the_previous_file(monkeypatch, tmp_path, caplog, way, ending):
+    """The item the previous file holds of the feed stays in it, last: its place. What the other listings answered replaces their own."""
+    _run_hermetic(monkeypatch, tmp_path)
+    before = _good_run_before(monkeypatch, tmp_path)
+    attempts = _get_answering(monkeypatch, catalog=[N8N, _KEV], **{way: {QUIET}})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = _saved(tmp_path)
+    assert [item["source"] for item in saved["items"]] == ["cisa_kev"] * 2 + SAVED_ORDER[1:]  # every listing in its place, KEV first
+    assert saved["items"][-1] == before["items"][-1]  # as it was, dates and all
+    assert saved["stack_matches"] == before["stack_matches"]
+    assert _kept(caplog) == [f"Kept 1 item of krebs from the previous file: {ending}"]
+    assert attempts == {listing: 1 for listing in ROUTES}  # each listing asked once: no retry on the RSS feeds
+    _assert_no_address(caplog)
+
+
+@pytest.mark.parametrize(("listing", "kept"), [(KEV, SAVED_ORDER[1:]), (QUIET, SAVED_ORDER[:-1])], ids=["CISA KEV", "one RSS feed"])
+def test_a_first_run_with_a_listing_that_gives_nothing_saves_the_others_and_says_that_nothing_was_kept(monkeypatch, tmp_path, caplog, listing, kept):
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says that nothing was kept, why the
+    listing gave nothing, and that the previous file held none of its items (T-438)."""
+    _run_hermetic(monkeypatch, tmp_path)
+    _get_answering(monkeypatch, refusing={listing})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert [item["source"] for item in _saved(tmp_path)["items"]] == kept
+    assert _kept(caplog) == [f"Kept nothing of {listing} from the previous file: {etl.COULD_NOT_BE_READ}, and the file held none of its items"]
+
+
+def test_a_run_where_every_listing_answers_saves_what_it_read_and_carries_nothing_of_the_previous_file(monkeypatch, tmp_path, caplog):
+    """The previous file holds a KEV entry the catalog does not give again: it is not carried into the file of the run, and no line speaks of
+    kept items."""
+    _run_hermetic(monkeypatch, tmp_path)
+    _good_run_before(monkeypatch, tmp_path)
+    _get_answering(monkeypatch)  # the catalog answers ``_KEV`` alone now
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    saved = _saved(tmp_path)
+    assert [item["source"] for item in saved["items"]] == SAVED_ORDER and len(saved["items"]) == len(SAVED_ORDER)  # one item per listing
+    assert saved["stack_matches"] == []
+    assert _kept(caplog) == []
+
+
+@pytest.mark.parametrize("way", [way for way, _ in GIVES_NOTHING])
+def test_a_run_where_every_listing_gives_nothing_fails_and_the_file_of_the_last_good_run_stays(monkeypatch, tmp_path, caplog, way):
+    """What was read alone decides whether the run fails. The previous file holds items of every listing, enough to write a file from: they are
+    not written as a run of their own, and no line says that items were kept."""
+    _run_hermetic(monkeypatch, tmp_path)
+    _good_run_before(monkeypatch, tmp_path)
+    before = (tmp_path / "data" / "security" / "security_latest.json").read_bytes()
+    _get_answering(monkeypatch, catalog=[N8N, _KEV], **{way: set(ROUTES)})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match="Security feeds ETL read nothing"):
+        etl.main()
+
+    assert (tmp_path / "data" / "security" / "security_latest.json").read_bytes() == before
+    assert _kept(caplog) == []
+
+
+DAMAGED = [  # a file of the run before that cannot be read whole, and how the line of the reading says it
+    pytest.param(b'{"items": [{"title": "half of an item"', "JSONDecodeError:", id="not-JSON"),  # the file of a write that failed, or of a restore cut short
+    pytest.param(b"[]", "ValueError: the file holds no list of items", id="not-an-envelope"),  # JSON, and not the shape of the file
+    pytest.param(b'{"generated_at": "x", "items": [{"source": "krebs"}, "a string of another kind"], "stack_matches": []}', "ValueError: the file holds no list of items", id="a-record-of-another-kind"),
+]
+
+
+@pytest.mark.parametrize(("previous", "how"), DAMAGED)
+def test_a_previous_file_that_cannot_be_read_whole_ends_the_run_with_error_and_leaves_every_file_as_it_is(monkeypatch, tmp_path, caplog, previous, how):
+    """T-496. The previous file is read to keep items from it: one that is there and cannot be read whole ends the run with ``ETLError`` before
+    anything is written. The helper says how in one line at ERROR, the wrapper of the script says the type and raises it, and the file stays."""
+    _run_hermetic(monkeypatch, tmp_path)
+    latest = _with_previous_file(tmp_path)
+    latest.write_bytes(previous)
+    _get_answering(monkeypatch, catalog=[N8N, _KEV], refusing={QUIET})
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(ETLError):
+        etl.main()
+
+    said, closed = [line.message for line in s.loud(caplog, etl.logger.name)][-2:]
+    assert said.startswith(f"The file of the run before could not be read whole ({how}") and said.endswith("): the run ends here and leaves the file as it is")
+    assert closed.startswith("Security feeds ETL failed: ETLError: The file of the run before could not be read whole")
+    assert _kept(caplog) == []  # no listing says that nothing was kept: the reading ended first
+    assert latest.read_bytes() == previous
+    assert [path.name for path in latest.parent.iterdir()] == [latest.name]  # no dated copy either
+
+
 # --- T-386 (3): the alert rules are half of what the run owes --------------------------------------------
 # The store is the real one, under the tmp root: ``rules_store`` resolves ``data/alerts/rules.json`` through its own
 # import of ``get_project_root``, which the stand-in of ``_run_hermetic`` for the sync leaves alone.
@@ -360,7 +528,7 @@ def test_the_line_that_closes_a_run_that_read_nothing_keeps_the_class_and_the_me
 def test_the_line_that_closes_a_run_names_the_class_and_the_status_of_a_request_error_never_its_address(monkeypatch, caplog):
     """No request error reaches the line of ``main`` today (a failed listing is skipped, and a run that read nothing ends with its own error); the merged feed is replaced by one that raises, to pin what the line says."""
 
-    def refusing():
+    def refusing(missing=None):
         raise s.http_error(KEYED, status=503)
 
     monkeypatch.setattr(etl, "fetch_security_feed", refusing)

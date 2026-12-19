@@ -6,6 +6,8 @@ What the change adds, under the retry policy of the family (T-375): every reques
 
 Since T-392 the request, its retries and the refusal live in ``src/utils/feed_fetch.py`` (``Tests/unit/test_feed_fetch.py``), shared with Substack and the Scavenging aggregator; the module keeps its lines, its output and the rule that fails a run in which nothing could be read. The same change retires the rule of the titles: a challenge is a 4xx or a 5xx that carries Cloudflare's header, never a channel or a first entry called «Just a moment», and a 200 that holds a page is a feed that answered nothing, like a feed without entries. Since T-396 every request carries the descriptive User-Agent of T-336 instead of feedparser's. Since T-397 no line of the module names a feed by its address: its name, or its host when it is configured without one.
 
+A feed that gives nothing, because its request failed or because it answered with no entry, keeps in the file the entries the previous file holds of it, in its place among the feeds, with one warning that names it and the count (T-519): until it, the run wrote what the other feeds answered alone, ended well, and the entries of that feed were gone until it gave some again; an answer with no entry left not even a line.
+
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test reads or writes the real ``data/``: the project root is the ``tmp_path`` that ``Tests/etl/conftest.py`` gives every ETL test.
 """
 
@@ -696,3 +698,163 @@ def test_the_line_of_an_entry_the_transform_skips_names_the_class_of_an_error_wh
 
     assert [line for line in _warnings(caplog) if line.startswith("Skipping entry")] == ["Skipping entry due to transform error: ValueError"]
     assert "example.invalid" not in caplog.text and "could not read" not in caplog.text  # neither the address nor the message
+
+
+# --- The entries of a feed that gave nothing stay in the file (T-519) ---
+
+DEAD = _url("Alpha")  # what the feed that gives nothing in these runs is asked by
+REFUSES = _Answer(b"", 404)  # what a feed answers when its request fails in these runs
+GIVES_NOTHING = [  # the two ways a feed gives nothing in a run, and the words that end its warning
+    pytest.param(REFUSES, rss_feed_etl.COULD_NOT_BE_READ, id="refuses"),
+    pytest.param(_Answer(_feed()), rss_feed_etl.GAVE_NO_ENTRY, id="answers-with-no-entry"),
+]
+
+
+def _good_run_before(monkeypatch: pytest.MonkeyPatch, etl: RSSFeedETL) -> bytes:
+    """The file a run leaves where both feeds answered ``DOCUMENTS``: what the next run keeps of a feed that gives nothing. Returns its bytes."""
+    _serve(monkeypatch, GOOD, **DOCUMENTS)
+    assert etl.run().is_successful is True
+    return (etl.output_dir / LATEST).read_bytes()
+
+
+def _kept(caplog: pytest.LogCaptureFixture, etl: RSSFeedETL) -> list[str]:
+    """The lines of the ETL's logger that say what was kept of a feed that gave nothing."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("Kept ")]
+
+
+@pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING)
+def test_a_feed_that_gives_nothing_keeps_its_entries_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, gives: _Answer, ending: str) -> None:
+    """T-519. Until it, the run wrote what the other feed answered alone, ended well, and the entries of that feed were gone from the file until it
+    gave some again; an answer with no entry left not even a line. They are kept now, as the previous file holds them, in the place of their feed,
+    and what the other feed answered replaces its own. One warning names the feed and the count; no warning and no error names an address."""
+    etl = _etl()
+    _good_run_before(monkeypatch, etl)
+    calls = _serve(monkeypatch, GOOD, **(DOCUMENTS | {DEAD: gives}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    assert etl.run().is_successful is True
+
+    saved = _saved(etl)
+    assert saved == GOLDEN  # the entries Alpha had in the previous file, every field as it was, in their place, then what Beta answered
+    assert json.loads(sorted(etl.output_dir.glob("rss_feeds_2*.json"))[-1].read_text(encoding="utf-8")) == saved  # the dated copy of the run holds them too
+    assert _kept(caplog, etl) == [f"Kept 3 entries of Alpha from the previous file: {ending}"]
+    assert [call["url"] for call in calls] == [_url("Alpha"), _url("Beta")]
+    assert _summary(etl)["status"] == "ok"
+    _assert_no_address(caplog.records)
+
+
+@pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING)
+def test_a_first_run_with_a_feed_that_gives_nothing_saves_the_others_and_says_that_nothing_was_kept(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, gives: _Answer, ending: str) -> None:
+    """No previous file: there is nothing to keep. The run ends well with what it read, and the warning says that nothing was kept, why the feed
+    gave nothing, and that the previous file held none of its entries (T-438)."""
+    etl = _etl()
+    _serve(monkeypatch, GOOD, **(DOCUMENTS | {DEAD: gives}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    assert etl.run().is_successful is True
+
+    assert _saved(etl) == GOLDEN[3:]
+    assert _kept(caplog, etl) == [f"Kept nothing of Alpha from the previous file: {ending}, and the file held none of its entries"]
+
+
+def test_a_feed_configured_without_a_name_is_named_by_its_host_in_its_warning_never_by_its_address(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """In the file an unnamed feed is named by its address, which is what ``source`` holds for its entries: the warning names it by its host, as
+    every other line of the module (T-397)."""
+    etl = _etl(feeds=[FEEDS[0], UNNAMED])
+    (etl.output_dir / LATEST).write_text(json.dumps([{"title": "Of the unnamed feed", "source": f"RSS ({UNNAMED['url']})"}]), encoding="utf-8")
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, GOOD, **{UNNAMED["url"]: REFUSES})
+
+    assert etl.run().is_successful is True
+
+    assert [entry["title"] for entry in _saved(etl)] == ["One entry", "Of the unnamed feed"]  # in the order of the feeds: the kept entry in its place
+    assert _kept(caplog, etl) == [f"Kept 1 entry of gamma.example.com from the previous file: {rss_feed_etl.COULD_NOT_BE_READ}"]
+    _assert_no_address(caplog.records)
+
+
+def test_a_run_where_every_feed_answers_saves_what_it_read_and_carries_nothing_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """The previous file holds entries the run does not get again: they are not carried into the file of the run, which holds what the feeds
+    answered, each entry once, and no line speaks of kept entries."""
+    etl = _etl()
+    _good_run_before(monkeypatch, etl)
+    _serve(monkeypatch, GOOD)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    assert etl.run().is_successful is True
+
+    assert _saved(etl) == [{"title": "One entry", "url": "https://example.com/one", "description": "A summary", "published_at": "2026-12-04T10:00:00+00:00", "source": f"RSS ({feed['name']})", "author": feed["name"]} for feed in FEEDS]
+    assert _kept(caplog, etl) == []
+
+
+def test_the_entries_kept_by_a_run_are_in_the_next_one_once_while_the_feed_stays_down(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Run after run while a feed gives nothing: its kept entries are in every file once, as they were in the file of the good run."""
+    etl = _etl()
+    _good_run_before(monkeypatch, etl)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    for _ in range(2):
+        _serve(monkeypatch, GOOD, **(DOCUMENTS | {DEAD: REFUSES}))
+
+        assert etl.run().is_successful is True
+
+        assert _saved(etl) == GOLDEN
+
+    assert _kept(caplog, etl) == [f"Kept 3 entries of Alpha from the previous file: {rss_feed_etl.COULD_NOT_BE_READ}"] * 2  # one line per run
+
+
+def test_a_run_where_every_feed_fails_fails_and_the_file_of_the_last_good_run_stays(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """What was read alone decides whether the run fails. The previous file holds entries of both feeds, enough to write a file from: they are not
+    written as a run of their own, and no line says that entries were kept."""
+    etl = _etl()
+    before = _good_run_before(monkeypatch, etl)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, REFUSES)
+
+    with pytest.raises(ETLError, match="none of the 2 feeds asked could be read"):
+        etl.run()
+
+    assert (etl.output_dir / LATEST).read_bytes() == before
+    assert _kept(caplog, etl) == []
+
+
+def test_a_run_where_every_feed_answers_with_no_entry_is_an_empty_run_and_the_file_of_the_last_good_run_stays(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Every feed answered, with nothing in it (T-214): the run is an empty one, ``load`` is not reached, and the file stays as it is."""
+    etl = _etl()
+    before = _good_run_before(monkeypatch, etl)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, _Answer(_feed()))
+
+    assert etl.run().is_successful is False
+
+    assert _summary(etl)["status"] == "empty"
+    assert (etl.output_dir / LATEST).read_bytes() == before
+    assert _kept(caplog, etl) == []
+
+
+DAMAGED = [  # a file of the run before that cannot be read whole, and how the line of the reading says it
+    pytest.param(b'[{"title": "half of an entry"', "JSONDecodeError:", id="not-JSON"),  # the file of a write that failed, or of a restore cut short
+    pytest.param(b'{"entries": []}', "ValueError: the file holds no list of entries", id="not-a-list"),  # JSON, and not the shape of the file
+    pytest.param(b'[{"source": "RSS (Alpha)", "title": "Kept"}, "a line of text"]', "ValueError: the file holds no list of entries", id="a-record-of-another-kind"),
+]
+
+
+@pytest.mark.parametrize(("previous", "how"), DAMAGED)
+def test_a_previous_file_that_cannot_be_read_whole_ends_the_run_with_error_and_leaves_every_file_as_it_is(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, previous: bytes, how: str) -> None:
+    """T-496. The previous file is read to keep entries from it: one that is there and cannot be read whole ends the load with ``ETLError`` before
+    anything is written, and the class ends the run with it: one failure in the circuit breaker, and ``failed`` in its summary. The helper says how
+    in one line at ERROR, no line says that entries were kept, and the file stays as it is."""
+    etl = _etl()
+    (etl.output_dir / LATEST).write_bytes(previous)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+    _serve(monkeypatch, GOOD, **{DEAD: REFUSES})
+
+    with pytest.raises(ETLError):
+        etl.run()
+
+    (said,) = [record.getMessage() for record in caplog.records if record.getMessage().startswith("The file of the run before could not be read whole")]
+    assert said.startswith(f"The file of the run before could not be read whole ({how}") and said.endswith("): the run ends here and leaves the file as it is")
+    assert _kept(caplog, etl) == []
+    assert (etl.output_dir / LATEST).read_bytes() == previous
+    assert [path.name for path in etl.output_dir.glob("rss_feeds_2*.json")] == []  # no dated copy of a failure
+    assert _summary(etl)["status"] == "failed"
+    assert etl.circuit_breaker.state.failure_count == 1

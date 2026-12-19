@@ -7,7 +7,7 @@ import feedparser
 import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
-from src.etl.news._feed import kept_of_missing_feeds
+from src.etl.news._feed import each_feed_in_its_place, kept_of_missing_feeds
 
 # Add the project root to the path to ensure imports work correctly
 from src.utils.file_system import ensure_directories, get_project_root, write_json_whole
@@ -167,12 +167,7 @@ def keep_missing_feeds(episodes: list[dict[str, Any]], missing: list[str]) -> li
         return episodes
     previous_file = os.path.join(get_project_root(), OUTPUT_DIR, LATEST_FILE)
     kept = kept_of_missing_feeds(dict.fromkeys(missing, GAVE_NO_EPISODE), previous_file, by="source", record="episode", records="episodes", logger=logger)
-    by_feed: dict[str, list[dict[str, Any]]] = {}
-    for episode in episodes:
-        by_feed.setdefault(str(episode.get("source")), []).append(episode)
-    by_feed.update(kept)  # a feed that gave none has no episode of this run: its kept episodes are all its place holds
-    order = [source for source in PODCAST_FEEDS if source in by_feed] + [source for source in by_feed if source not in PODCAST_FEEDS]
-    return [episode for source in order for episode in by_feed[source]]
+    return each_feed_in_its_place(episodes, kept, PODCAST_FEEDS, "source")
 
 
 def main():

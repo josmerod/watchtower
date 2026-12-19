@@ -9,6 +9,10 @@ are not. An empty feed is an answer, not a failure: it is asked for once. A feed
 a run fails only when no feed gave an article, and then the previous files are kept (T-362 / T-363). Until the change the
 loop never waited: a feed that came back without entries was asked for again at once, three times, whatever the matter.
 
+An edition that gives nothing, because no attempt read it or because it answered with no entry, keeps in the file the stories
+the previous file holds of it, in its place, with one warning that names it and the count (T-519): until it, the run wrote
+what the other editions answered alone, ended well, and the stories of that edition were gone until it gave some again.
+
 No test touches the network: ``requests.get`` is faked, and the real one refuses every call a test forgets to fake. No test
 reads or writes a real ``data/``: the project root is ``tmp_path``.
 """
@@ -28,6 +32,7 @@ import requests
 
 from src.constants.etl import WATCHTOWER_USER_AGENT
 from src.etl.news import news_get_tldr as etl
+from src.exceptions.etl import ETLError
 from src.utils import file_system
 from Tests.etl.clocks import madrid_clock
 
@@ -108,22 +113,14 @@ def records(root: Path) -> list[list[Any]]:
     return saved(root)
 
 
-def records_first_feed_dead(root: Path) -> list[list[Any]]:
-    """What a run saves while its first feed is dead (``capture.py`` refuses the addresses in ``DEAD``)."""
-    return records(root)
-
-
 GOLDEN = [
     ["Third: café & code", "https://tldr.tech/a-story/third", "Fri, 04 Dec 2026 17:30:00 +0000", "tldr.tech/tech", "<p>Body <b>three</b></p>"],
     ["Second: una niña", "https://tldr.tech/a-story/second", "Thu, 03 Dec 2026 09:00:00 GMT", "tldr.tech/tech", "Body two"],
     ["A story of both", "https://tldr.tech/a-story/both", "Wed, 02 Dec 2026 23:15:00 +0100", "tldr.tech/ai", "Body of both"],
     ["First", "https://tldr.tech/a-story/first", "Tue, 01 Dec 2026 08:00:00 -0500", "tldr.tech/data", "Body one"],
 ]  # captured on the unchanged module, through feedparser's own fetch, before T-374
-
-GOLDEN_FIRST_FEED_DEAD = [
-    ["A story of both", "https://tldr.tech/a-story/both", "Wed, 02 Dec 2026 23:15:00 +0100", "tldr.tech/ai", "Body of both"],
-    ["First", "https://tldr.tech/a-story/first", "Tue, 01 Dec 2026 08:00:00 -0500", "tldr.tech/data", "Body one"],
-]  # captured the same way: the first feed dead, the others read
+# Until T-519 a run whose first feed was dead saved the last two rows alone, and a golden of its own pinned that loss: the stories of the dead
+# edition went out of the file until it answered again. They are kept from the previous file now, and a run with a dead first feed saves GOLDEN.
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, default: _Answer | Exception, **answers: Any) -> list[dict[str, Any]]:
@@ -198,6 +195,25 @@ def saved(root: Path) -> list[list[Any]]:
     return [[article["title"], article["url"], article["published_at"], article["source"], article["summary"]] for article in json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))]
 
 
+def _good_run_before(monkeypatch: pytest.MonkeyPatch, root: Path) -> bytes:
+    """The file a run leaves where every edition answered ``DOCUMENTS``: what the next run keeps of an edition that gives nothing. Returns its bytes."""
+    _serve(monkeypatch, DEFAULT, **DOCUMENTS)
+    etl.main()
+    return (root / "data" / "tldr" / "tldr_news.json").read_bytes()
+
+
+def _assert_kept_of(root: Path, before: bytes, edition: str) -> None:
+    """The file of the run holds the articles ``before`` held of ``edition``, every field as it was, and is otherwise the file of a good run."""
+    now = json.loads((root / "data" / "tldr" / "tldr_news.json").read_text(encoding="utf-8"))
+    assert [article for article in now if article["source"] == edition] == [article for article in json.loads(before) if article["source"] == edition]  # as they were, dates and metadata all
+    assert saved(root) == GOLDEN  # the kept stories in the place of their edition, then what the others answered
+
+
+def _kept_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The lines of the module's logger that say what was kept of an edition that gave nothing."""
+    return [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.getMessage().startswith("Kept ")]
+
+
 def test_good_feeds_are_saved_as_the_records_of_before(monkeypatch: pytest.MonkeyPatch, root: Path, sleeps: list[float]) -> None:
     """Same titles, links, dates, editions, summaries and order in the file as while feedparser fetched the feeds itself (T-374)."""
     _serve(monkeypatch, DEFAULT, **DOCUMENTS)
@@ -258,8 +274,10 @@ def test_a_connection_failure_on_every_feed_is_tried_three_times_each_and_ends_t
 
 
 def test_a_connection_failure_on_one_feed_costs_that_feed_alone(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
-    """The first feed fails three times and the others are read: the cause is in the log, and the run saves the rest."""
+    """The first feed fails three times and the others are read: the cause is in the log, and the run saves the rest, with the stories the first feed
+    had in the previous file kept in their place (T-519: until it, the file went without them)."""
     dead, *rest = URLS
+    before = _good_run_before(monkeypatch, root)
     calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {dead: requests.exceptions.ConnectionError("the wire was cut")}))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
@@ -269,7 +287,8 @@ def test_a_connection_failure_on_one_feed_costs_that_feed_alone(monkeypatch: pyt
     assert sleeps == PAUSES_PER_DEAD_FEED + PAUSES_AROUND * len(URLS)
     assert _every_failure(caplog) == [f"Error fetching {label(dead)} after 3 attempts: ConnectionError"]  # the dead feed alone
     _assert_no_address(caplog.records)
-    assert saved(root) == GOLDEN_FIRST_FEED_DEAD
+    _assert_kept_of(root, before, label(dead))
+    assert _kept_lines(caplog) == [f"Kept 2 articles of {label(dead)} from the previous file: the feed could not be read in this run"]
 
 
 @pytest.mark.parametrize("status", [403, 404])
@@ -292,8 +311,10 @@ def test_a_refusal_on_every_feed_ends_the_run_with_the_causes_in_the_log(monkeyp
 
 @pytest.mark.parametrize("status", [403, 404])
 def test_a_refusal_on_one_feed_costs_that_feed_alone(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float], status: int) -> None:
-    """The first feed refuses and the others are read: the cause is in the log, and the run saves the rest."""
+    """The first feed refuses and the others are read: the cause is in the log, and the run saves the rest, with the stories the first feed had in
+    the previous file kept in their place (T-519: until it, the file went without them)."""
     dead, *rest = URLS
+    before = _good_run_before(monkeypatch, root)
     calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {dead: _dead(status)}))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
@@ -303,7 +324,8 @@ def test_a_refusal_on_one_feed_costs_that_feed_alone(monkeypatch: pytest.MonkeyP
     assert sleeps == PAUSES_AROUND * len(URLS)
     assert _every_failure(caplog) == [f"Error fetching {label(dead)} after 1 attempt: HTTP {status}"]
     _assert_no_address(caplog.records)
-    assert saved(root) == GOLDEN_FIRST_FEED_DEAD
+    _assert_kept_of(root, before, label(dead))
+    assert _kept_lines(caplog) == [f"Kept 2 articles of {label(dead)} from the previous file: the feed could not be read in this run"]
 
 
 @pytest.mark.parametrize("status", [500, 429])
@@ -390,8 +412,10 @@ def test_feeds_without_entries_fail_the_run_and_keep_the_previous_files(monkeypa
 
 
 def test_a_feed_without_entries_costs_that_feed_alone(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, sleeps: list[float]) -> None:
-    """The first feed is empty: asked once, with no pause of a retry, and the run saves the rest."""
+    """The first feed is empty: asked once, with no pause of a retry, and the run saves the rest, with the stories the first feed had in the previous
+    file kept in their place (T-519: until it, the file went without them)."""
     empty, *_ = URLS
+    before = _good_run_before(monkeypatch, root)
     calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {empty: DEFAULT}))
     caplog.set_level(logging.WARNING, logger=etl.logger.name)
 
@@ -400,7 +424,8 @@ def test_a_feed_without_entries_costs_that_feed_alone(monkeypatch: pytest.Monkey
     assert [call["url"] for call in calls] == URLS  # the empty feed too is asked once, like the others
     assert sleeps == PAUSES_AROUND * len(URLS)
     assert _every_failure(caplog) == []  # an empty feed is not a failed request
-    assert saved(root) == GOLDEN_FIRST_FEED_DEAD
+    _assert_kept_of(root, before, label(empty))
+    assert _kept_lines(caplog) == [f"Kept 2 articles of {label(empty)} from the previous file: the feed gave no article in this run"]
 
 
 @pytest.mark.parametrize("broken", ["raises", "no entries"])
@@ -521,7 +546,116 @@ def test_the_line_of_a_feed_without_entries_names_the_edition_and_never_its_addr
     etl.main()
 
     assert [call["url"] for call in calls] == [empty, *rest]
-    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.WARNING] == ["No entries in tldr.tech/tech"]
+    assert [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.WARNING] == [
+        "No entries in tldr.tech/tech",
+        f"Kept nothing of tldr.tech/tech from the previous file: {etl.GAVE_NO_ARTICLE}, and the file held none of its articles",  # T-519: no file of a run before, so nothing to keep
+    ]
     assert "example.invalid" not in caplog.text
     assert [row[3] for row in saved(root)] == list(etl.FEEDS)[1:]  # the edition of each story: the other editions are saved, as before
     assert sleeps == []
+
+
+# --- The stories of an edition that gave nothing stay in the file (T-519) ---
+
+DEAD_EDITION = label(URLS[0])
+GIVES_NOTHING = [  # the two ways an edition gives nothing in a run, and the words that end its warning
+    pytest.param(requests.exceptions.ConnectionError("the wire was cut"), "the feed could not be read in this run", id="cannot-be-read"),
+    pytest.param(DEFAULT, "the feed gave no article in this run", id="answers-with-no-article"),
+]
+LATEST = Path("data") / "tldr" / "tldr_news.json"
+
+
+@pytest.mark.parametrize(("gives", "ending"), GIVES_NOTHING)
+def test_a_first_run_with_an_edition_that_gives_nothing_saves_the_others_and_says_that_nothing_was_kept(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, gives: Any, ending: str) -> None:
+    """No file of a run before: there is nothing to keep. The run ends well with what it read, and the warning says that nothing was kept, why the
+    edition gave nothing, and that the previous file held none of its stories (T-438)."""
+    _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {URLS[0]: gives}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert saved(root) == GOLDEN[2:]
+    assert _kept_lines(caplog) == [f"Kept nothing of {DEAD_EDITION} from the previous file: {ending}, and the file held none of its articles"]
+
+
+def test_a_run_where_every_edition_answers_saves_what_it_read_and_carries_nothing_of_the_previous_file(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The previous file holds a story the run does not get again: it is not carried into the file of the run, which holds what the editions answered, and no line speaks of kept stories."""
+    _good_run_before(monkeypatch, root)
+    calls = _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {URLS[0]: _Answer(_rss(_item("Second: una niña", "https://tldr.tech/a-story/second", "Thu, 03 Dec 2026 09:00:00 GMT", "Body two")))}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert saved(root) == GOLDEN[1:]
+    assert _kept_lines(caplog) == []
+    assert [call["url"] for call in calls] == URLS
+
+
+def test_a_run_where_no_edition_gives_a_story_fails_and_the_file_of_the_last_good_run_stays(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """What was read alone decides whether the run fails (T-432). The previous file holds stories of every edition, enough to write a file from: they are not
+    written as a run of their own, and no line says that stories were kept."""
+    before = _good_run_before(monkeypatch, root)
+    calls = _serve(monkeypatch, DEFAULT)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(RuntimeError, match=NOTHING):
+        etl.main()
+
+    assert [call["url"] for call in calls] == URLS
+    assert (root / LATEST).read_bytes() == before
+    assert [path.name for path in (root / LATEST).parent.iterdir()] == NAMES
+    assert _kept_lines(caplog) == []
+
+
+def test_the_stories_kept_by_a_run_are_in_the_next_one_once_while_the_edition_stays_dead(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Run after run while an edition gives nothing: its kept stories are in every file once, as they were in the file of the good run."""
+    before = _good_run_before(monkeypatch, root)
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    for _ in range(2):
+        _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {URLS[0]: requests.exceptions.ConnectionError("the wire was cut")}))
+        etl.main()
+        _assert_kept_of(root, before, DEAD_EDITION)
+
+    assert _kept_lines(caplog) == [f"Kept 2 articles of {DEAD_EDITION} from the previous file: the feed could not be read in this run"] * 2  # one line per run
+
+
+def test_a_kept_story_that_an_edition_of_the_run_gives_again_is_left_out(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The run before got a story from the AI edition. In this run that edition is dead and the Data edition gives the same story under another title:
+    it stays in the file once, under the edition that gave it in this run, and the warning says that nothing was kept of AI because the run gives
+    again the one article the file held of it."""
+    _good_run_before(monkeypatch, root)
+    _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {URLS[1]: requests.exceptions.ConnectionError("the wire was cut")}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    etl.main()
+
+    assert saved(root) == [*GOLDEN[:2], ["The same story, named another way", "https://tldr.tech/a-story/both", "Wed, 02 Dec 2026 20:00:00 +0000", "tldr.tech/data", "Body of both, again"], GOLDEN[3]]
+    assert _kept_lines(caplog) == [f"Kept nothing of {label(URLS[1])} from the previous file: the feed could not be read in this run, and another feed gives again what the file held of it"]
+
+
+DAMAGED = [  # a file of the run before that cannot be read whole, and how the line of the reading says it
+    pytest.param(b'[{"title": "half of an entry"', "JSONDecodeError:", id="not-JSON"),  # the file of a write that failed, or of a restore cut short
+    pytest.param(b'{"title": "yesterday"}\n', "ValueError: the file holds no list of articles", id="not-a-list"),  # JSON, and not the shape of the file
+    pytest.param(b'[{"source": "tldr.tech/tech", "title": "Kept"}, "a line of text"]', "ValueError: the file holds no list of articles", id="a-record-of-another-kind"),
+]
+
+
+@pytest.mark.parametrize(("previous", "how"), DAMAGED)
+def test_a_previous_file_that_cannot_be_read_whole_ends_the_run_with_error_and_leaves_every_file_as_it_is(monkeypatch: pytest.MonkeyPatch, root: Path, caplog: pytest.LogCaptureFixture, previous: bytes, how: str) -> None:
+    """T-496. The previous file is read to keep stories from it: one that is there and cannot be read whole ends the run with ``ETLError`` before anything
+    is written. The helper says how in one line at ERROR, the wrapper of the script says the type and raises it, and the file stays as it is."""
+    (root / LATEST).parent.mkdir(parents=True)
+    (root / LATEST).write_bytes(previous)
+    _serve(monkeypatch, DEFAULT, **(DOCUMENTS | {URLS[0]: requests.exceptions.ConnectionError("the wire was cut")}))
+    caplog.set_level(logging.WARNING, logger=etl.logger.name)
+
+    with pytest.raises(ETLError):
+        etl.main()
+
+    said, closed = [record.getMessage() for record in caplog.records if record.name == etl.logger.name and record.levelno == logging.ERROR][-2:]
+    assert said.startswith(f"The file of the run before could not be read whole ({how}") and said.endswith("): the run ends here and leaves the file as it is")
+    assert closed == "Error in tldr.tech ETL process: ETLError"  # the type of the error alone
+    assert _kept_lines(caplog) == []  # no edition says that nothing was kept: the reading ended first
+    assert (root / LATEST).read_bytes() == previous
+    assert [path.name for path in (root / LATEST).parent.iterdir()] == NAMES  # nothing written next to it either

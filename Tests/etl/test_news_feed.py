@@ -312,3 +312,111 @@ def test_a_previous_file_that_cannot_be_read_ends_the_reading_with_an_error_befo
         assert error_text(caught.value) == f"ETLError: {reason}"
         assert _lines(caplog) == [reason]
         assert path.read_bytes() == held
+
+
+# ---- T-519: the readers that merge feeds outside ``news`` keep through the helper too: a file that keeps its records under a key, a feed that
+# the file names otherwise, a record the run gives again through another feed, the error of a class of the base class, and the place of each feed ----
+
+ENVELOPE = {"generated_at": "2026-12-18T10:00:00+00:00", "items": [_record("A feed", 1), _record("Another feed", 1), _record("A feed", 2)], "stack_matches": []}  # the file of the security feed
+
+
+def test_the_records_are_read_from_under_the_key_the_file_keeps_them_under(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The security feed writes an envelope: its records are under ``items``, and the rest of the envelope is not looked at."""
+    path = _previous_file(tmp_path, ENVELOPE)
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+
+    kept = _feed.kept_of_missing_feeds({"A feed": "why"}, path, by="source", record="item", records="items", logger=LOG, under="items")
+
+    assert kept == {"A feed": [ENVELOPE["items"][0], ENVELOPE["items"][2]]}
+    assert _lines(caplog) == ["Kept 2 items of A feed from the previous file: why"]
+
+
+NOT_UNDER_THE_KEY = [
+    pytest.param(json.dumps(ENVELOPE["items"]).encode("utf-8"), id="a-list"),
+    pytest.param(b'{"items": {}}', id="no-list-under-the-key"),
+    pytest.param(b'{"generated_at": "2026-12-18T10:00:00+00:00"}', id="nothing-under-the-key"),
+    pytest.param(json.dumps({"items": [_record("A feed", 1), "a string of another kind"]}).encode("utf-8"), id="a-record-of-another-kind"),
+]
+
+
+@pytest.mark.parametrize("held", NOT_UNDER_THE_KEY)
+def test_a_file_whose_records_are_not_a_list_under_the_key_ends_the_reading(tmp_path: Path, caplog: pytest.LogCaptureFixture, held: bytes) -> None:
+    """T-496, for a file with a key: its records are read from under it whole, or the reading ends with the error before anything is written."""
+    path = _previous_file(tmp_path, held)
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+
+    with pytest.raises(ETLError) as caught:
+        _feed.kept_of_missing_feeds({"A feed": "why"}, path, by="source", record="item", records="items", logger=LOG, under="items")
+
+    reason = "The file of the run before could not be read whole (ValueError: the file holds no list of items): the run ends here and leaves the file as it is"
+    assert error_text(caught.value) == f"ETLError: {reason}"
+    assert _lines(caplog) == [reason]  # no feed says that nothing was kept: the reading ended first
+    assert path.read_bytes() == held
+
+
+def test_with_no_file_and_a_key_nothing_is_kept_and_the_line_says_that_there_was_nothing_to_keep(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+    kept = _feed.kept_of_missing_feeds({"A feed": "why"}, tmp_path / "previous.json", by="source", record="item", records="items", logger=LOG, under="items")
+
+    assert kept == {"A feed": []}
+    assert _lines(caplog) == ["Kept nothing of A feed from the previous file: why, and the file held none of its items"]
+
+
+def test_a_feed_that_the_file_names_by_its_address_is_named_by_its_host_in_its_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A feed of the RSS feeds ETL configured without a name names itself in the file by its address. Its warning names it as the other lines
+    of its ETL do: by its host (T-397)."""
+    address = "https://gamma.example.com/feed"  # made up: no site answers it
+    its = _record(f"RSS ({address})", 1)
+    path = _previous_file(tmp_path, [its, _record("Another feed", 1)])
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+
+    kept = _feed.kept_of_missing_feeds({f"RSS ({address})": "why", "Another feed": "why too"}, path, by="source", record="entry", records="entries", logger=LOG, named={f"RSS ({address})": "gamma.example.com"})
+
+    assert kept == {f"RSS ({address})": [its], "Another feed": [_record("Another feed", 1)]}
+    assert _lines(caplog) == ["Kept 1 entry of gamma.example.com from the previous file: why", "Kept 1 entry of Another feed from the previous file: why too"]
+    assert address not in caplog.text and "https://" not in caplog.text and "/feed" not in caplog.text
+
+
+def test_the_error_of_the_reading_carries_the_etl_and_the_stage_a_class_of_the_base_class_asks_for(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The ETLs of the base class read in ``load``: their error says so, as the one of every other reader of the class."""
+    path = _previous_file(tmp_path, b'[{"title": "half of a')
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+
+    with pytest.raises(ETLError) as caught:
+        _feed.kept_of_missing_feeds({"A feed": "why"}, path, by="source", record="entry", records="entries", logger=LOG, etl_name="one_etl", phase="load")
+
+    assert caught.value.context == {"etl_name": "one_etl", "phase": "load"}
+
+
+def test_each_feed_stands_in_its_place_among_the_feeds() -> None:
+    """A file that goes by feed keeps its order when a feed gave nothing: the records the previous file holds of it take the place its own would.
+    A feed of the order that is in neither goes unmentioned, a feed that gave nothing and of which nothing was kept adds no record, and a feed
+    that is not in the order goes last. The order may be walked once only: the readers hand a generator."""
+    read = [_record("Beta", 1), _record("Beta", 2), _record("Gamma", 1)]
+    kept = {"Alpha": [_record("Alpha", 1)], "Delta": [], "Elsewhere": [_record("Elsewhere", 1)]}
+
+    placed = _feed.each_feed_in_its_place(read, kept, iter(["Alpha", "Beta", "Gamma", "Delta"]), "source")
+
+    assert placed == [_record("Alpha", 1), _record("Beta", 1), _record("Beta", 2), _record("Gamma", 1), _record("Elsewhere", 1)]
+
+
+def test_a_record_that_the_run_gives_again_through_another_feed_is_left_out_and_not_counted(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Lemmy and TLDR merge feeds that can give the same story. With ``drop`` the copy the previous file holds is left out, and the count of the
+    line is of what stays: a feed that keeps one of its records says one, and how many the run gives again; a feed whose every record the run
+    gives again says that nothing was kept for that reason, never that the file held none."""
+    def linked(feed: str, number: int, story: str) -> dict[str, Any]:
+        return {**_record(feed, number), "link": f"https://example.test/{story}"}  # the address is made up
+
+    held = [linked("A feed", 1, "both"), linked("A feed", 2, "kept"), linked("Another feed", 1, "both"), linked("A third feed", 1, "s1"), linked("A third feed", 2, "s2"), linked("A third feed", 3, "kept")]
+    path = _previous_file(tmp_path, held)
+    given_again = {"https://example.test/both", "https://example.test/s1", "https://example.test/s2"}
+    caplog.set_level(logging.WARNING, logger=LOG.name)
+
+    left = _feed.kept_of_missing_feeds({"A feed": "why", "Another feed": "why too", "A third feed": "why as well"}, path, by="source", record="entry", records="entries", logger=LOG, drop=lambda entry: entry["link"] in given_again)
+
+    assert left == {"A feed": [held[1]], "Another feed": [], "A third feed": [held[5]]}
+    assert _lines(caplog) == [
+        "Kept 1 entry of A feed from the previous file: why; another feed gives again 1 entry of them",
+        "Kept nothing of Another feed from the previous file: why too, and another feed gives again what the file held of it",
+        "Kept 1 entry of A third feed from the previous file: why as well; another feed gives again 2 entries of them",
+    ]
