@@ -271,6 +271,13 @@ def test_the_search_box_is_the_input_itself(videos):
     assert isinstance(box, dbc.Input)
 
 
+def test_the_search_box_waits_for_a_pause_in_typing(videos):
+    """Every key asked for the whole feed, filtered and sorted, again (T-520): the box waits now."""
+    (box,) = [node for node in _walk(tab.render_videos_tab()) if getattr(node, "id", None) == SEARCH]
+
+    assert box.debounce == tab.SEARCH_DEBOUNCE_MS > 0
+
+
 def test_the_tab_opens_on_the_main_themes(videos):
     """The first option is the main themes, and the tab starts there: the feed of every theme is the second option (T-138, T-174)."""
     theme = _dropdowns(tab.render_videos_tab())[THEME]

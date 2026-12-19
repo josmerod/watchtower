@@ -144,6 +144,9 @@ TECH_RADAR_SAVE_BTN_TYPE = "tech-radar-save-btn"
 # Fields checked (with nested metadata fallback) when searching/filtering.
 _SEARCHABLE_FIELDS = ["title", "summary", "description"]
 
+# The search runs on the server: every key asked for the source columns, the plot, the feed and the momentum panel again (T-520).
+TECH_RADAR_SEARCH_DEBOUNCE_MS = 400
+
 # Spec 13 M4: read-through cache (5 min TTL) so the tab stops hitting disk on
 # every render; the refresh button bypasses it via force_refresh.
 _RADAR_CACHE = TTLDataCache(ttl_seconds=300)
@@ -1329,7 +1332,7 @@ def _unified_category_options() -> list[dict[str, str]]:
 
 def render_tech_radar_tab() -> html.Div:
     """Render the Technology Radar tab: unified feed (TR-F3) + per-source columns."""
-    search = create_search_input("tech-radar-search", placeholder="Buscar en el radar…", clear_button=True)
+    search = create_search_input("tech-radar-search", placeholder="Buscar en el radar…", clear_button=True, debounce=TECH_RADAR_SEARCH_DEBOUNCE_MS)
     refresh = create_refresh_button("tech-radar")
 
     # Build a responsive grid of source sections ("Por fuente"); sources with

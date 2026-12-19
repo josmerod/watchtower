@@ -93,6 +93,7 @@ from src.web.dashboard.utils import get_data_path
 logger = logging.getLogger(__name__)
 
 DATA_FILE = get_data_path("my_domain", "my_source_latest.json")
+SEARCH_DEBOUNCE_MS = 400  # the search runs on the server: wait for a pause in typing
 
 
 def _table(items: list[dict[str, Any]], term: str = "") -> Any:
@@ -106,7 +107,7 @@ def render_my_tab() -> dbc.Container:
     return dbc.Container(
         [
             html.H3("My Tab", className="mb-3"),
-            create_search_input(input_id="mytab-search", placeholder="Filter...", clear_button=False),
+            create_search_input(input_id="mytab-search", placeholder="Filter...", clear_button=False, debounce=SEARCH_DEBOUNCE_MS),
             html.Div(_table(load_data_from_file(DATA_FILE)), id="mytab-results"),
         ],
         fluid=True,
@@ -160,6 +161,11 @@ Rules that bite:
   controls (`display: none`); do not drop them.
 - **`dbc.Checkbox` state is `value`**, not `checked`: an Input on `checked`
   never fires.
+- **A search box waits for a pause in typing**: `debounce=` with a constant of
+  its own module (400 ms in most tabs; `True` sends on Enter or blur). One that
+  fires on every key costs a request per key, and each redraws the tab on the
+  server. `Tests/unit/test_search_input_debounce.py` fails any search box of
+  `src/web/dashboard` defined without it.
 - **Never thousands of pattern-matching ids in one layout.** The renderer
   reindexes every id on each update; 2,078 of them blocked the tab for 40 s.
 - **IDs are global**: prefix every id with the tab slug —
@@ -225,7 +231,7 @@ input (`references/callbacks.md`).
 | Paging, refresh | `paginate`, `pagination_controls`, `create_refresh_button` — same file |
 | Short cache | `TTLDataCache(ttl_seconds=...).get(loader)` — `src/web/dashboard/components/shared/cache.py` |
 | Source freshness | `source_health_dots` — `src/web/dashboard/components/shared/health.py` |
-| Search | `create_search_input(input_id, placeholder, clear_button)`, `filter_content(query, items, fields)`, `highlight_segments` — `src/web/dashboard/search_utils.py` |
+| Search | `create_search_input(input_id, placeholder, clear_button, debounce)`, `filter_content(query, items, fields)`, `highlight_segments` — `src/web/dashboard/search_utils.py` |
 | Line icon | `icon(name, className, **props)` — `src/web/dashboard/components/shared/icons.py`, drawings in `assets/css/icons.css` |
 | Star (save for later) | `save_button(item, btn_type, tab=...)` in the layout, `register_save_toggle_callback(app, btn_type)` once per tab — `src/web/dashboard/components/saved_items.py` |
 

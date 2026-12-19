@@ -296,6 +296,13 @@ def test_choosing_a_source_repaints_the_feed(radar):
     assert "unrelated hn story" in titles and "cloud item one" not in titles and "google ai item" not in titles
 
 
+def test_the_search_box_waits_for_a_pause_in_typing(radar):
+    """Every key asked for the columns, the plot, the feed and the momentum panel again (T-520): the box waits now."""
+    (box,) = [node for node in _walk(tab.render_tech_radar_tab()) if isinstance(node, dbc.Input) and node.id == SEARCH]
+
+    assert box.debounce == tab.TECH_RADAR_SEARCH_DEBOUNCE_MS > 0
+
+
 def test_typing_still_filters_the_columns_and_the_feed(radar):
     answered = _call(radar.app, [f"{SEARCH}.value"], **{SEARCH: "kubernetes"})
 
