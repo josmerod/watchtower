@@ -154,7 +154,7 @@ def test_every_subtab_keeps_its_search_bar_buttons_and_stores(patched_data):
 def test_pagination_bar_is_rendered_before_the_table_and_waits(patched_data):
     layout = tab.render_knowledge_garden_tab()
 
-    assert [n.children for n in _by_id(layout, f"{LW_SEARCH}-page-info")] == ["Cargando…"]
+    assert [n.children for n in _by_id(layout, f"{LW_SEARCH}-page-info")] == [""]  # empty until the controller writes it: the spinner says the rest (T-521)
     assert all(n.disabled for suffix in ("-prev", "-next") for n in _by_id(layout, f"{LW_SEARCH}{suffix}"))
 
 

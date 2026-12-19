@@ -310,7 +310,7 @@ def test_the_layout_holds_a_shell_per_feed_and_neither_record_nor_table(feeds):
     for search_id in (SID_HN, SID_KAGI, SID_POD):
         assert _by_id(layout, f"{search_id}-page")[0].data is None  # empty until the page is first built
         assert _by_id(layout, f"{search_id}-activate")[0].data == 0
-        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == tab.LOADING
+        assert _texts(_by_id(layout, f"{search_id}-results")[0]) == ""  # empty until its controller fills it: the spinner of the zone says the rest (T-521)
     # A feed without a file keeps its subtab: it is configured, so it will have data one day.
     bar = _by_id(layout, TAB_BAR)[0]
     assert [subtab.tab_id for subtab in bar.children] == ["feeds-tab-hackernews", "feeds-tab-kagi_science", "feeds-tab-podcasts", "feeds-tab-global"]

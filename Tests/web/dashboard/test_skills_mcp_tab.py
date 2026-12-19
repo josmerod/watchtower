@@ -18,7 +18,7 @@ from pathlib import Path
 import dash
 import dash_bootstrap_components as dbc
 import pytest
-from dash import html
+from dash import dcc, html
 
 import src.web.dashboard.components.skills_mcp_tab as tab
 from src.services import data_loader
@@ -513,7 +513,7 @@ def test_the_layout_holds_a_shell_per_source_and_neither_record_nor_table(rankin
         sid = SID[source]
         assert _by_id(layout, f"{sid}-page")[0].data is None  # empty until the page is first built
         assert _by_id(layout, f"{sid}-activate")[0].data == 0
-        assert _texts(_by_id(layout, f"{sid}-results")[0]) == tab.LOADING
+        assert _texts(_by_id(layout, f"{sid}-results")[0]) == ""  # empty until its controller fills it: the spinner of the zone says the rest (T-521)
         assert _by_id(layout, f"{sid}-view")[0].data == "list"
     # A source whose ETL has not written yet keeps its subtab: it is configured, so it will have data one day.
     bar = _by_id(layout, TAB_BAR)[0]
@@ -599,7 +599,8 @@ def test_the_pager_is_built_always_and_stays_outside_the_results(rankings):
     for source in SOURCES:
         sid = SID[source]
         results = _by_id(layout, f"{sid}-results")[0]
-        (shell,) = [node for node in _walk(layout) if isinstance(getattr(node, "children", None), (list, tuple)) and results in node.children]
+        # The results sit in the loading zone of their spinner (T-521): the shell is what holds that zone among its children.
+        (shell,) = [node for node in _walk(layout) if isinstance(getattr(node, "children", None), (list, tuple)) and any(isinstance(child, dcc.Loading) and child.children is results for child in node.children)]
         assert _by_id(layout, f"{sid}-pager")[0] in shell.children  # a sibling of the results, never inside them
         assert not [node for node in _walk(results) if getattr(node, "id", None) in (f"{sid}-prev", f"{sid}-next", f"{sid}-pager", sid, f"{sid}-view-toggle")]
 

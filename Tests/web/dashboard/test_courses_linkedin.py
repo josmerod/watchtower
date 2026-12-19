@@ -258,7 +258,7 @@ def test_the_subtab_speaks_spanish_and_searches_over_title_description_and_subje
     assert search.debounce == courses_tab.SEARCH_DEBOUNCE_MS
     assert free.label == "Solo gratis" and free.value is False
     assert {f"{PREFIX}-table-container", f"{PREFIX}-page", f"{PREFIX}-activate", f"{PREFIX}-prev", f"{PREFIX}-next", f"{PREFIX}-page-info"} <= ids
-    assert _texts(next(node for node in _walk(tab) if getattr(node, "id", None) == f"{PREFIX}-table-container")) == ["Cargando…"]
+    assert _texts(next(node for node in _walk(tab) if getattr(node, "id", None) == f"{PREFIX}-table-container")) == []  # empty until its controller fills it: the spinner of the zone says the rest (T-521)
     assert not [node for node in _walk(tab) if isinstance(node, dbc.Table)]  # a shell: the table is painted when the subtab is opened
 
 

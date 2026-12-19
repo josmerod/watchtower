@@ -21,6 +21,7 @@ from dash import Input, Output, State, dcc, html
 from src.exceptions.base import error_text
 from src.utils.datetime_utils import in_utc, read_stamp
 from src.utils.logging import get_logger
+from src.web.dashboard.components.shared.loading import loading_zone
 from src.web.dashboard.components.shared.table import TABLE_SCROLL_STYLE, paginate, pagination_controls, render_items_table
 from src.web.dashboard.utils import DROPDOWN_LABELS, cell, file_exists, filled, get_data_path, parse_date_universal
 
@@ -606,11 +607,6 @@ def create_udemy_table(df_subset):
     )
 
 
-def _loading() -> html.Div:
-    """What a subtab shows where its table goes until its controller paints it."""
-    return html.Div("Cargando…", className="text-muted small")
-
-
 def _activate_store(prefix: str) -> dcc.Store:
     """Set to 1 by the dispatcher when the subtab is first opened; its controller starts with it."""
     return dcc.Store(id=f"{prefix}-activate", data=0)
@@ -673,7 +669,7 @@ def _coursera_shell(df) -> list:
             ],
             className="mt-3 mb-3",
         ),
-        html.Div(id="coursera-table-container", children=_loading()),
+        loading_zone(html.Div(id="coursera-table-container"), pinned=True),
         _numbered_pager("coursera"),
         dcc.Store(id="coursera-page"),
         _activate_store("coursera"),
@@ -681,7 +677,10 @@ def _coursera_shell(df) -> list:
 
 
 def render_coursera_courses_sub_tab(df):
-    """The Coursera subtab: its filters and pager, and an empty table container its controller fills."""
+    """The Coursera subtab: its filters and pager, and an empty table container its controller fills.
+
+    The container carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows while the controller fills it.
+    """
     shell = _coursera_shell(df)
     if not COURSES_DATA_LOADED["coursera"]:
         return _inactive(dbc.Alert("No se pudieron cargar los cursos de Coursera. Revisa los logs.", color="danger"), shell)
@@ -703,7 +702,7 @@ def _udemy_shell(df) -> list:
             ],
             className="mt-3 mb-3",
         ),
-        html.Div(id="udemy-table-container", children=_loading()),
+        loading_zone(html.Div(id="udemy-table-container"), pinned=True),
         _numbered_pager("udemy"),
         dcc.Store(id="udemy-page"),
         _activate_store("udemy"),
@@ -711,7 +710,10 @@ def _udemy_shell(df) -> list:
 
 
 def render_udemy_courses_sub_tab(df):
-    """The Udemy subtab: its filters and pager, and an empty table container its controller fills."""
+    """The Udemy subtab: its filters and pager, and an empty table container its controller fills.
+
+    The container carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows while the controller fills it.
+    """
     shell = _udemy_shell(df)
     if not COURSES_DATA_LOADED["udemy"]:
         return _inactive(dbc.Alert("No se pudieron cargar los cursos de Udemy. Revisa los logs.", color="danger"), shell)
@@ -885,13 +887,16 @@ def _ms_credentials_shell(kind: str, df: pd.DataFrame) -> list:
             ],
             className="mt-3 mb-3",
         ),
-        html.Div(id=spec["table_id"], children=_loading()),
+        loading_zone(html.Div(id=spec["table_id"]), pinned=True),
         _activate_store(prefix),
     ]
 
 
 def render_ms_credentials_sub_tab(kind: str, df: pd.DataFrame):
-    """One Microsoft subtab: its search box, the retired toggle and an empty table container its controller fills."""
+    """One Microsoft subtab: its search box, the retired toggle and an empty table container its controller fills.
+
+    The container carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows while the controller fills it.
+    """
     spec = MS_CREDENTIAL_KINDS[kind]
     shell = _ms_credentials_shell(kind, df)
     if not COURSES_DATA_LOADED["ms_skills"]:
@@ -971,7 +976,9 @@ def _cloud_sub_tab(prefix: str, search_placeholder: str, dropdown_id: str, df, l
 
     Without data to list, the same shell stays under a message that says why,
     hidden: the renderer refuses the subtab's controller while one of its ids
-    is missing from the page.
+    is missing from the page. The table container carries the spinner of
+    ``loading_zone`` (T-521), pinned to the window: it shows while the controller
+    fills it.
     """
     shell = [
         dbc.Row(
@@ -981,8 +988,8 @@ def _cloud_sub_tab(prefix: str, search_placeholder: str, dropdown_id: str, df, l
             ],
             className="mt-3 mb-3",
         ),
-        pagination_controls(prefix, page=0, total_pages=0, showing=0, total=0, id_prefix=prefix, info_id=f"{prefix}-page-info", label="Cargando…"),
-        html.Div(id=f"{prefix}-table-container", children=_loading(), style=TABLE_SCROLL_STYLE),
+        pagination_controls(prefix, page=0, total_pages=0, showing=0, total=0, id_prefix=prefix, info_id=f"{prefix}-page-info", label=""),
+        loading_zone(html.Div(id=f"{prefix}-table-container", style=TABLE_SCROLL_STYLE), pinned=True),
         dcc.Store(id=f"{prefix}-page"),
         _activate_store(prefix),
     ]
@@ -1042,7 +1049,9 @@ def render_linkedin_learning_sub_tab(df) -> html.Div:
     """The LinkedIn Learning subtab: search, free-only box, pager and an empty table container its controller fills.
 
     Without courses the same shell stays under a message that says why, hidden: the renderer refuses the subtab's
-    controller while one of its ids is missing from the page.
+    controller while one of its ids is missing from the page. The table container
+    carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows
+    while the controller fills it.
     """
     shell = [
         dbc.Row(
@@ -1052,8 +1061,8 @@ def render_linkedin_learning_sub_tab(df) -> html.Div:
             ],
             className="mt-3 mb-3",
         ),
-        pagination_controls(LINKEDIN_PREFIX, page=0, total_pages=0, showing=0, total=0, id_prefix=LINKEDIN_PREFIX, info_id=f"{LINKEDIN_PREFIX}-page-info", label="Cargando…"),
-        html.Div(id=f"{LINKEDIN_PREFIX}-table-container", children=_loading(), style=TABLE_SCROLL_STYLE),
+        pagination_controls(LINKEDIN_PREFIX, page=0, total_pages=0, showing=0, total=0, id_prefix=LINKEDIN_PREFIX, info_id=f"{LINKEDIN_PREFIX}-page-info", label=""),
+        loading_zone(html.Div(id=f"{LINKEDIN_PREFIX}-table-container", style=TABLE_SCROLL_STYLE), pinned=True),
         dcc.Store(id=f"{LINKEDIN_PREFIX}-page"),
         _activate_store(LINKEDIN_PREFIX),
     ]
@@ -1190,7 +1199,10 @@ def _unified_view(search_term, free_only: bool, page: int) -> dict:
 
 
 def render_all_courses_sub_tab() -> html.Div:
-    """The unified catalog (spec 05 F1): search, free-only box, pager and an empty results container."""
+    """The unified catalog (spec 05 F1): search, free-only box, pager and an empty results container.
+
+    The results container carries the spinner of ``loading_zone`` (T-521), pinned to the window: it shows while the controller fills it.
+    """
     total = len(unified_catalog())
     return html.Div(
         [
@@ -1201,8 +1213,8 @@ def render_all_courses_sub_tab() -> html.Div:
                 ],
                 className="mb-3",
             ),
-            pagination_controls("courses", page=0, total_pages=0, showing=0, total=0, id_prefix="courses-global", info_id="courses-global-page-info", label="Cargando…"),
-            html.Div(_loading(), id="courses-global-results", style={"maxHeight": "860px", "overflowY": "auto", "paddingRight": "15px"}),
+            pagination_controls("courses", page=0, total_pages=0, showing=0, total=0, id_prefix="courses-global", info_id="courses-global-page-info", label=""),
+            loading_zone(html.Div(id="courses-global-results", style={"maxHeight": "860px", "overflowY": "auto", "paddingRight": "15px"}), pinned=True),
             dcc.Store(id="courses-global-page"),
             _activate_store("courses-global"),
         ]

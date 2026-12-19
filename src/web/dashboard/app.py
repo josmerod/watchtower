@@ -94,6 +94,7 @@ from src.exceptions.base import error_frames, error_text
 # Removed notifications tab import as per UI cleanup
 from src.utils.logging import get_logger
 from src.web.dashboard.components.shared.icons import icon
+from src.web.dashboard.components.shared.loading import loading_zone
 from src.web.dashboard.components.spanish_public_aid_tab import (
     register_spanish_aid_callbacks,
     render_spanish_public_aid_tab,
@@ -344,8 +345,9 @@ def _serve_layout() -> dbc.Container:
                     )
                 )
             ),
-            # Dynamic tab content container
-            dbc.Row(dbc.Col(html.Div(id="tab-content", className="mt-3"))),
+            # Dynamic tab content container. With the spinner over the tab before while the new one is drawn (T-521): the id
+            # stays on the inner div, where the scripts of the tabs observe their content.
+            dbc.Row(dbc.Col(loading_zone(html.Div(id="tab-content", className="mt-3")))),
             # Hidden trigger for dynamic tab generation
             html.Div(
                 [

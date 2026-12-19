@@ -166,7 +166,7 @@ def test_layout_holds_an_empty_shell_until_the_subtab_is_built(tmp_path, monkeyp
 
     assert _by_id(layout, f"{search_id}-data") == []
     assert _by_id(layout, f"{search_id}-page")[0].data is None
-    assert _texts(_by_id(layout, f"{search_id}-results")[0]) == tab.LOADING
+    assert _texts(_by_id(layout, f"{search_id}-results")[0]) == ""  # empty until its controller fills it: the spinner of the zone says the rest (T-521)
     assert _hidden_bar(_by_id(layout, f"{search_id}-pager")[0].children) and "Item 000" not in _texts(layout)
 
 
